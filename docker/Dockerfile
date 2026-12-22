@@ -9,6 +9,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-humble-ros-gz-sim \
     ros-humble-ros-gz-bridge \
+    ros-humble-xacro \
+    python3-colcon-common-extensions \
+    python3-setuptools \
     python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
@@ -16,9 +19,12 @@ RUN pip3 install --no-cache-dir \
     "pytest>=7.4,<9" \
     "pytest-bdd>=7.0,<9"
 
-# ビルド時に ign gazebo / ign sdf / pytest が利用可能であることを検証
-RUN ign gazebo --versions \
+# ビルド時に ign gazebo / ign sdf / xacro / colcon / pytest が利用可能であることを検証
+RUN /bin/bash -c "source /opt/ros/humble/setup.bash \
+    && ign gazebo --versions \
     && ign sdf --versions \
-    && pytest --version
+    && xacro --help >/dev/null \
+    && colcon --help >/dev/null \
+    && pytest --version"
 
 WORKDIR /workspace
