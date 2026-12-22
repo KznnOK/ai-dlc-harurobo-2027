@@ -59,3 +59,13 @@
   Docker イメージのビルドはローカル PC ではなく GitHub Actions（`.github/workflows/build-sim-image.yml`）で行い、`packages: write` 権限で GHCR（`ghcr.io/<owner>/<repo>/sim:latest`）へ保存する。評価ワークフロー（`.github/workflows/sim-ci.yml`）は PR・`main` プッシュ・手動実行で起動し、`GITHUB_TOKEN` で認証して GHCR イメージ上で `pytest -v` を実行する（`timeout-minutes: 15` を設定）。
 - **理由**:
   毎回の PR ごとに重い Gazebo 環境をビルドするコストを避けつつ、Public リポジトリの上限内で高速かつ再現性の高い自動評価を回すため。
+
+## ADR-008: 簡易全方向移動 SDF ロボット・床面 Z=0 正規化・座標定義の一元化
+- **日付**: 2026-12-22
+- **ステータス**: 承認済み
+- **決定内容**:
+  1. 初期評価用の簡易ロボットは `sim/robot/harurobo/model.sdf`（`500 × 500 × 300 mm` / `10 kg`、初期制限 700 mm・20 kg 以内）とし、Gazebo Fortress の `ignition-gazebo-velocity-control-system`（全方向 `vx, vy, wz` 速度制御）と `ignition-gazebo-odometry-publisher-system`（3D ワールド姿勢配信）を採用する。
+  2. `sim/worlds/field.sdf` および `field_with_robot.sdf` では `field.stl` に `z = -0.080 m` のオフセットを与え、床面上面を `Z = 0.000 m` に正規化する。
+  3. フィールド各ゾーン（赤／青コート、スタートゾーン、エリア 1・2、共通ゾーン 1〜12 等）の座標定数と進入判定ロジックは `sim/worlds/field_map.py` に一元化する。
+- **理由**:
+  メカナム・オムニローラーの複雑な接触計算による不安定化を避けつつ全方向移動をヘッドレス CI で高速・決定的に検証でき、今後フィールド CAD/STL を修正する際も `field_map.py` 1 箇所の調整で追従しやすくするため。

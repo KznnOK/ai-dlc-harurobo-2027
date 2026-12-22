@@ -1,0 +1,70 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="harurobo_field">
+    <!-- 閉ループ速度指令テスト向けに実時間 1.0x・2ms ステップで安定実行 -->
+    <physics name="2ms" type="ignored">
+      <max_step_size>0.002</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <!-- Gazebo Fortress (Ignition Gazebo 6) 必須システムプラグイン -->
+    <plugin
+      filename="ignition-gazebo-physics-system"
+      name="ignition::gazebo::systems::Physics">
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-user-commands-system"
+      name="ignition::gazebo::systems::UserCommands">
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-scene-broadcaster-system"
+      name="ignition::gazebo::systems::SceneBroadcaster">
+    </plugin>
+
+    <gravity>0 0 -9.8</gravity>
+
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="field">
+      <static>true</static>
+      <!-- 床面上面が Z=0.000m になるよう Z=-0.080m オフセット -->
+      <pose>0 0 -0.080 1.5707963267948966 0 0</pose>
+      <link name="field_link">
+        <collision name="field_collision">
+          <geometry>
+            <mesh>
+              <uri>meshes/field.stl</uri>
+              <scale>1 1 1</scale>
+            </mesh>
+          </geometry>
+        </collision>
+        <visual name="field_visual">
+          <geometry>
+            <mesh>
+              <uri>meshes/field.stl</uri>
+              <scale>1 1 1</scale>
+            </mesh>
+          </geometry>
+          <material>
+            <ambient>0.7 0.7 0.7 1</ambient>
+            <diffuse>0.7 0.7 0.7 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 赤スタートゾーン中央（X=0.369m, Y=0.350m, 床面から 2mm 上）にスポーン -->
+    <include>
+      <uri>model://harurobo</uri>
+      <name>harurobo</name>
+      <pose>0.369 0.350 0.002 0 0 0</pose>
+    </include>
+  </world>
+</sdf>

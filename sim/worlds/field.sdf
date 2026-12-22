@@ -33,9 +33,10 @@
 
     <model name="field">
       <static>true</static>
-      <!-- field.stl は m 単位・Y-up (X:[0,7], Y:[0,0.118], Z:[-7,0]) のため、
-           X 軸まわりに +90 deg 回転して Z-up (X:[0,7], Y:[0,7], Z:[0,0.118]) へ変換する -->
-      <pose>0 0 0 1.5707963267948966 0 0</pose>
+      <!-- field.stl は m 単位・Y-up (X:[0,7], Y:[0,0.118], Z:[-7,0]) で、
+           床面上面が Y=0.080m にある。X 軸まわりに +90 deg 回転し Z=-0.080m オフセットすることで
+           床面上面を Z=0.000m（X:[0,7], Y:[0,7], 壁上端 Z=+0.038m）へ正規化する -->
+      <pose>0 0 -0.080 1.5707963267948966 0 0</pose>
       <link name="field_link">
         <collision name="field_collision">
           <geometry>

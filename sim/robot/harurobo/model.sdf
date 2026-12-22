@@ -1,0 +1,70 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <!-- 大会初期制限（700x700x700mm, 20kg以下）に収まる簡易全方向移動ロボットモデル
+       外形: 0.50m x 0.50m x 0.30m / 質量: 10.0kg
+       モデル原点 (0, 0, 0) はシャシー底面（接地基準面）とする -->
+  <model name="harurobo">
+    <link name="base_link">
+      <pose>0 0 0.15 0 0 0</pose>
+      <inertial>
+        <mass>10.0</mass>
+        <inertia>
+          <ixx>0.283333</ixx>
+          <ixy>0.0</ixy>
+          <ixz>0.0</ixz>
+          <iyy>0.283333</iyy>
+          <iyz>0.0</iyz>
+          <izz>0.416667</izz>
+        </inertia>
+      </inertial>
+
+      <collision name="chassis_collision">
+        <geometry>
+          <box>
+            <size>0.50 0.50 0.30</size>
+          </box>
+        </geometry>
+        <surface>
+          <friction>
+            <ode>
+              <!-- 全方向速度制御プラグインで滑らかに移動するための低摩擦設定 -->
+              <mu>0.01</mu>
+              <mu2>0.01</mu2>
+            </ode>
+          </friction>
+        </surface>
+      </collision>
+
+      <visual name="chassis_visual">
+        <geometry>
+          <box>
+            <size>0.50 0.50 0.30</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.85 0.25 0.25 1</ambient>
+          <diffuse>0.85 0.25 0.25 1</diffuse>
+          <specular>0.2 0.2 0.2 1</specular>
+        </material>
+      </visual>
+    </link>
+
+    <!-- 全方向移動（vx, vy, wz）を受け付ける Gazebo Fortress 速度制御プラグイン -->
+    <plugin
+      filename="ignition-gazebo-velocity-control-system"
+      name="ignition::gazebo::systems::VelocityControl">
+      <topic>/model/harurobo/cmd_vel</topic>
+    </plugin>
+
+    <!-- 3D ワールド姿勢・速度を配信する Gazebo Fortress オドメトリプラグイン -->
+    <plugin
+      filename="ignition-gazebo-odometry-publisher-system"
+      name="ignition::gazebo::systems::OdometryPublisher">
+      <odom_frame>harurobo/odom</odom_frame>
+      <robot_base_frame>harurobo/base_link</robot_base_frame>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <odom_topic>/model/harurobo/odometry</odom_topic>
+      <dimensions>3</dimensions>
+    </plugin>
+  </model>
+</sdf>
