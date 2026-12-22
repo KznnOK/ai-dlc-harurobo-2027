@@ -1,20 +1,43 @@
-"""Lightweight static unit tests for field world assets and CI config."""
+"""Lightweight static unit tests for official parametric field SDF and CI workflows."""
 
 from __future__ import annotations
 
 import math
 from pathlib import Path
-import struct
 import xml.etree.ElementTree as ET
+
+from sim.worlds.field_map import (
+    COMMON_ZONES,
+    FIELD_SIZE_M,
+    RED_START_ZONE,
+    WOOD_HEIGHT_M,
+    WOOD_WIDTH_M,
+)
+from sim.worlds.generate_field_sdf import generate_world_sdf
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIELD_SDF = REPO_ROOT / "sim" / "worlds" / "field.sdf"
-FIELD_STL = REPO_ROOT / "sim" / "worlds" / "meshes" / "field.stl"
+ROBOT_WORLD_SDF = REPO_ROOT / "sim" / "worlds" / "field_with_robot.sdf"
 BUILD_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-sim-image.yml"
 SIM_CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "sim-ci.yml"
 
 
-def test_field_sdf_structure_and_mesh_references() -> None:
+def test_generated_field_sdfs_are_in_sync_with_field_map() -> None:
+    expected_field = generate_world_sdf(
+        include_robot=False,
+        max_step_size=0.001,
+        real_time_factor=0.0,
+    )
+    expected_robot_world = generate_world_sdf(
+        include_robot=True,
+        max_step_size=0.002,
+        real_time_factor=1.0,
+    )
+    assert FIELD_SDF.read_text(encoding="utf-8") == expected_field
+    assert ROBOT_WORLD_SDF.read_text(encoding="utf-8") == expected_robot_world
+
+
+def test_field_sdf_matches_official_rulebook_dimensions() -> None:
     assert FIELD_SDF.is_file(), f"Missing {FIELD_SDF}"
     root = ET.parse(FIELD_SDF).getroot()
     assert root.tag == "sdf"
@@ -33,49 +56,32 @@ def test_field_sdf_structure_and_mesh_references() -> None:
         "ignition::gazebo::systems::Physics",
     ) in plugins
 
-    model = world.find("model[@name='field']")
-    assert model is not None
-    assert (model.findtext("static") or "").strip().lower() == "true"
-
-    pose_values = [float(v) for v in (model.findtext("pose") or "").split()]
-    assert len(pose_values) == 6
-    assert math.isclose(pose_values[3], math.pi / 2, rel_tol=1e-6, abs_tol=1e-6)
-
-    link = model.find("link[@name='field_link']")
+    link = world.find("model[@name='field']/link[@name='field_link']")
     assert link is not None
-    for elem_name in ("collision", "visual"):
-        elem = link.find(elem_name)
-        assert elem is not None
-        mesh = elem.find("geometry/mesh")
-        assert mesh is not None
-        uri = (mesh.findtext("uri") or "").strip()
-        assert uri == "meshes/field.stl"
-        assert (FIELD_SDF.parent / uri).is_file()
-        scale = [float(v) for v in (mesh.findtext("scale") or "").split()]
-        assert scale == [1.0, 1.0, 1.0]
+
+    # Floor top surface at Z=0.000m (box center -0.025, height 0.050)
+    floor_col = link.find("collision[@name='floor_collision']")
+    assert floor_col is not None
+    floor_size = [float(v) for v in (floor_col.findtext("geometry/box/size") or "").split()]
+    floor_pose = [float(v) for v in (floor_col.findtext("pose") or "").split()]
+    assert floor_size[:2] == [FIELD_SIZE_M, FIELD_SIZE_M]
+    assert math.isclose(floor_pose[2] + floor_size[2] / 2.0, 0.0, abs_tol=1e-6)
+
+    # Outer wood wall: exact 38mm width x 89mm height
+    south_wall = link.find("collision[@name='wall_south_collision']")
+    assert south_wall is not None
+    south_size = [float(v) for v in (south_wall.findtext("geometry/box/size") or "").split()]
+    assert math.isclose(south_size[1], WOOD_WIDTH_M, abs_tol=1e-6)
+    assert math.isclose(south_size[2], WOOD_HEIGHT_M, abs_tol=1e-6)
+
+    # Start zone exact 700x700mm inner square, Common Zones 1..12 present
+    assert math.isclose(RED_START_ZONE.width, 0.700, abs_tol=1e-6)
+    assert math.isclose(RED_START_ZONE.depth, 0.700, abs_tol=1e-6)
+    assert len(COMMON_ZONES) == 12
 
 
-def test_field_stl_is_valid_binary_mesh_in_meters() -> None:
-    assert FIELD_STL.is_file(), f"Missing {FIELD_STL}"
-    data = FIELD_STL.read_bytes()
-    assert len(data) >= 84
-    tri_count = struct.unpack("<I", data[80:84])[0]
-    assert tri_count > 0
-    assert len(data) == 84 + tri_count * 50
-
-    xs, ys, zs = [], [], []
-    for idx in range(tri_count):
-        offset = 84 + idx * 50
-        vals = struct.unpack("<12f", data[offset : offset + 48])
-        for v in range(3):
-            xs.append(vals[3 + v * 3])
-            ys.append(vals[4 + v * 3])
-            zs.append(vals[5 + v * 3])
-
-    # 7m x 7m field with ~0.118m wall height (meter units, Y-up in raw STL)
-    assert math.isclose(max(xs) - min(xs), 7.0, abs_tol=0.05)
-    assert math.isclose(max(zs) - min(zs), 7.0, abs_tol=0.05)
-    assert 0.05 < (max(ys) - min(ys)) < 0.5
+def test_legacy_field_stl_is_removed() -> None:
+    assert not (REPO_ROOT / "sim" / "worlds" / "meshes" / "field.stl").exists()
 
 
 def test_github_workflows_have_required_settings() -> None:
@@ -90,4 +96,5 @@ def test_github_workflows_have_required_settings() -> None:
     assert "workflow_dispatch:" in ci_text
     assert "timeout-minutes: 15" in ci_text
     assert "GITHUB_TOKEN" in ci_text
+    assert "colcon build" in ci_text
     assert "pytest" in ci_text

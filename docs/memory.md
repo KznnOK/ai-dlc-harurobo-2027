@@ -9,16 +9,19 @@
 ---
 
 ## 1. 人間からの訂正・開発上の制約
-- **[2026-12-22] 現行 `field.stl` には一部寸法誤差の可能性あり**: ユーザーより共有。現在の `sim/worlds/meshes/field.stl` は暫定モデルであり一部数値に公式ルールとの差異がある（確認済み：床面上面が STL 内で `Y=0.080 m`、木枠突起高さが 38 mm（公式は 89 mm）、エリア 1 内側 Y 境界が 0.662 m など）。ゾーン座標は `sim/worlds/field_map.py` に集約し、将来の STL 差し替え時に 1 箇所で修正できるように維持すること。
+- **[2026-12-22] フィールドは公式図面準拠のパラメトリック SDF を正本とする**: 当初の暫定 `field.stl`（スタートゾーン内寸 624 mm・木枠高さ 38 mm 等の誤差あり）は廃止し、`sim/worlds/field_map.py` + `generate_field_sdf.py` から生成する公式図面準拠の `<box>` プリミティブ SDF を正本とした。今後寸法を変更する場合は `field_map.py` を編集して `python3 sim/worlds/generate_field_sdf.py` を再実行すること（`tests/test_world_assets.py` が差分を自動検知する）。
+- **[2026-12-22] 足回り仕様（確定）**: 4 輪 45° X 配置オムニ、**車輪径 125 mm（半径 62.5 mm）**、機体外形 500×500×300 mm 以内・質量 10 kg クラス。
 
 ## 2. Gazebo / シミュレーション固有の罠
-- **[2026-12-22] `field.stl` の単位・座標軸・床面高さ（m 単位・Y-up・床面 Y=0.080m）**: `sim/worlds/meshes/field.stl` は mm ではなく **m 単位**（`7.0m × 7.0m × 0.118m`）かつ **Y-up**（`X:[0,7], Y:[0,0.118], Z:[-7,0]`）で、上向き床面が `Y = 0.080 m` にある。`sim/worlds/field.sdf` / `field_with_robot.sdf` では `scale 1 1 1`・`<pose>0 0 -0.080 1.5707963267948966 0 0</pose>` として床面上面を `Z = 0.000 m`（壁上端 `Z = +0.038 m`）に正規化すること。
-- **[2026-12-22] Gazebo Fortress（Ignition Gazebo 6）の CLI・プラグイン名**: Fortress では `gz sim` / `gz sdf` ではなく **`ign gazebo` / `ign sdf`** を使用し、SDF プラグインも `ignition-gazebo-*-system` / `ignition::gazebo::systems::*` 形式を使う。また相対パス URI・`model://harurobo` 解決のため `IGN_GAZEBO_RESOURCE_PATH`・`SDF_PATH`・`GAZEBO_MODEL_PATH` に `sim/worlds` と `sim/robot` の両方を含めて実行する。
-- **[2026-12-22] ヘッドレス連続テスト時の `IGN_PARTITION` 分離と `real_time_factor`**: 閉ループ速度指令テストでは `<real_time_factor>1.0</real_time_factor>` にしないと無制限高速実行でロボットが暴走・壁衝突する。また複数テスト間の `ign-transport` 混線を防ぐため、実行ごとに一意な `IGN_PARTITION` を設定し、プロセス出力はパイプ詰まり防止のため一時ファイルへリダイレクトする。
-- **[2026-12-22] `ign topic -e -n 1` をループ内で毎回起動すると約 1 秒遅延する**: Ruby CLI 起動＋ディスカバリで約 1 秒かかるため、高速移動中に毎回呼び出すと大きくオーバーシュートする。`stdbuf -oL ign topic -e -t <topic>` を 1 プロセスで常時ストリーミング受信（50 Hz）し、`cmd_vel` は切替時のみ送信する構成にする。
+- **[2026-12-22] Gazebo Fortress（Ignition Gazebo 6）の CLI・プラグイン名**: Fortress では `gz sim` / `gz sdf` ではなく **`ign gazebo` / `ign sdf`** を使用し、SDF プラグインも `ignition-gazebo-*-system` / `ignition::gazebo::systems::*` 形式を使う。また `model://harurobo` 解決のため `IGN_GAZEBO_RESOURCE_PATH`・`SDF_PATH`・`GAZEBO_MODEL_PATH` に `sim/worlds` と `sim/robot` の両方を含めて実行する。
+- **[2026-12-22] ヘッドレス連続テスト時の `IGN_PARTITION` / `ROS_DOMAIN_ID` 分離と `real_time_factor`**: 閉ループ制御テストでは `<real_time_factor>1.0</real_time_factor>` とし、テスト毎に一意な `IGN_PARTITION` と `ROS_DOMAIN_ID` を割り当て、プロセス出力はパイプ詰まり防止のため一時ファイルへリダイレクトする。
+- **[2026-12-22] `ign topic -e -n 1` をループ内で毎回起動すると約 1 秒遅延する**: Ruby CLI 起動＋ディスカバリで約 1 秒かかるため、`stdbuf -oL ign topic -e -t <topic>` を 1 プロセスで常時ストリーミング受信（50 Hz）する構成にする。
+- **[2026-12-22] `ros_gz_bridge` のトピック方向記号**: `]` は ROS 2 → Ignition Gazebo（例：`/model/harurobo/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist`）、`[` は Ignition Gazebo → ROS 2（例：`/model/harurobo/odometry@nav_msgs/msg/Odometry[ignition.msgs.Odometry`）。
 
 ## 3. ROS 2 / Docker / CI 固有の罠
-- **[2026-12-22] ローカル単体テストと Gazebo 結合テストの分離**: Antigravity リモートエージェントには Gazebo / `pytest-bdd` が無いため、プッシュ前は `pytest tests/` で軽量単体テストを検証し、`features/steps/` 配下の Gazebo BDD テスト（`@pytest.mark.gazebo`）は GitHub Actions 上の Docker コンテナで `pytest -v` として実行する。
+- **[2026-12-22] ローカル単体テストと Gazebo 結合テストの分離**: Antigravity リモートエージェントには Gazebo / `pytest-bdd` / `rclpy` が無いため、プッシュ前は `pytest tests/` で軽量単体テストを検証し、`features/steps/` 配下の Gazebo + ROS 2 BDD テスト（`@pytest.mark.gazebo`）は GitHub Actions 上の Docker コンテナで `colcon build` 後に `pytest -v` として実行する。
+- **[2026-12-22] Docker ビルド時の `xacro` / `colcon` 検証**: `Dockerfile` の `RUN` は `/ros_entrypoint.sh` を通らないため、`xacro` などの確認は `source /opt/ros/humble/setup.bash` を明示して実行する。
+- **[2026-12-22] ROS 2 `setup.bash` に `set -u` を併用しない**: `/opt/ros/humble/setup.bash` や `install/setup.bash` は未定義変数（`AMENT_TRACE_SETUP_FILES` 等）を参照するため、CI スクリプト内で `source` する場合は `set -eo pipefail`（`-u` なし）を使う。
 - **[2026-12-22] GHCR のイメージ名は小文字必須**: GitHub リポジトリ名に大文字（例：`KznnOK/...`）が含まれる場合、GHCR では小文字化（`${GITHUB_REPOSITORY,,}` または `docker/metadata-action`）が必要。
 - **[2026-12-22] Docker Hub の ROS ベースイメージ名**: `humble-ros-base` / `humble-ros-core` は Docker Official Image の **`ros:humble-ros-base`** にあり、`osrf/ros:humble-ros-base` は存在しない（`osrf/ros` は `desktop` / `desktop-full` / `simulation` 等のみ）。
 
