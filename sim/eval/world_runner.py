@@ -72,14 +72,19 @@ def build_gazebo_env(
     world_path: Path,
     base_env: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Prepare environment variables so relative mesh URIs always resolve."""
+    """Prepare environment variables so relative mesh URIs and local models resolve."""
     env = dict(os.environ if base_env is None else base_env)
-    world_dir = str(world_path.resolve().parent)
-    env["IGN_GAZEBO_RESOURCE_PATH"] = _prepend_env_path(
-        env.get("IGN_GAZEBO_RESOURCE_PATH"),
-        world_dir,
-    )
-    env["SDF_PATH"] = _prepend_env_path(env.get("SDF_PATH"), world_dir)
+    world_dir = world_path.resolve().parent
+    search_dirs = [str(world_dir)]
+    robot_dir = world_dir.parent / "robot"
+    if robot_dir.is_dir():
+        search_dirs.append(str(robot_dir))
+
+    for var_name in ("IGN_GAZEBO_RESOURCE_PATH", "SDF_PATH", "GAZEBO_MODEL_PATH"):
+        current = env.get(var_name)
+        for directory in reversed(search_dirs):
+            current = _prepend_env_path(current, directory)
+        env[var_name] = current
     return env
 
 
