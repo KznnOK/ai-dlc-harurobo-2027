@@ -63,3 +63,43 @@ class WaypointController:
         yaw_err = math.atan2(math.sin(-yaw), math.cos(-yaw))
         wz = max(-self.max_yaw_rad_s, min(self.max_yaw_rad_s, self.kp_yaw * yaw_err))
         return VelocityCommand(vx=vx_b, vy=vy_b, wz=wz, arrived=False)
+
+
+class WaypointSequenceController:
+    """Sequential multi-waypoint holonomic controller (e.g., clear Area 1 fence then enter Area 2)."""
+
+    def __init__(
+        self,
+        waypoints: tuple[tuple[float, float], ...],
+        *,
+        max_speed_mps: float = 0.6,
+        arrival_tolerance_m: float = 0.06,
+        max_safe_x_m: float = 3.00,
+    ) -> None:
+        if not waypoints:
+            raise ValueError("waypoints must not be empty")
+        self._waypoints = tuple(waypoints)
+        self._max_speed_mps = max_speed_mps
+        self._arrival_tolerance_m = arrival_tolerance_m
+        self._max_safe_x_m = max_safe_x_m
+        self._index = 0
+
+    @property
+    def current_index(self) -> int:
+        return self._index
+
+    def compute(self, x: float, y: float, yaw: float) -> VelocityCommand:
+        while self._index < len(self._waypoints):
+            tx, ty = self._waypoints[self._index]
+            ctrl = WaypointController(
+                target_x=tx,
+                target_y=ty,
+                max_speed_mps=self._max_speed_mps,
+                arrival_tolerance_m=self._arrival_tolerance_m,
+                max_safe_x_m=self._max_safe_x_m,
+            )
+            cmd = ctrl.compute(x, y, yaw)
+            if not cmd.arrived:
+                return cmd
+            self._index += 1
+        return VelocityCommand(vx=0.0, vy=0.0, wz=0.0, arrived=True)

@@ -9,7 +9,7 @@
 ---
 
 ## 1. 人間からの訂正・開発上の制約
-- **[2026-12-22] フィールドは公式図面準拠のパラメトリック SDF を正本とする**: 当初の暫定 `field.stl`（スタートゾーン内寸 624 mm・木枠高さ 38 mm 等の誤差あり）は廃止し、`sim/worlds/field_map.py` + `generate_field_sdf.py` から生成する公式図面準拠の `<box>` プリミティブ SDF を正本とした。今後寸法を変更する場合は `field_map.py` を編集して `python3 sim/worlds/generate_field_sdf.py` を再実行すること（`tests/test_world_assets.py` が差分を自動検知する）。
+- **[2026-12-22] フィールドは公式図面準拠のパラメトリック SDF を正本とする**: 当初の暫定 `field.stl`（スタートゾーン内寸 624 mm・木枠高さ 38 mm 等の誤差あり）は廃止し、`sim/worlds/field_map.py` + `generate_field_sdf.py` から生成する公式図面準拠の `<box>` プリミティブ SDF（外周・中央共通ゾーン列・エリア 1/2 仕切り・エリア 2 スラローム縦壁＆横突起 3 本・雑草ゾーン仕切り 2 本のすべてを 38×89 mm 木枠で再現）を正本とした。今後寸法を変更する場合は `field_map.py` を編集して `python3 sim/worlds/generate_field_sdf.py` を再実行すること（`tests/test_world_assets.py` が差分を自動検知する）。
 - **[2026-12-22] 足回り仕様（確定）**: 4 輪 45° X 配置オムニ、**車輪径 125 mm（半径 62.5 mm）**、機体外形 500×500×300 mm 以内・質量 10 kg クラス。
 
 ## 2. Gazebo / シミュレーション固有の罠

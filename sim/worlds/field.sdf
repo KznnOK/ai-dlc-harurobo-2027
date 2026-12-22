@@ -457,11 +457,347 @@
             <specular>0.1 0.1 0.1 1</specular>
           </material>
         </visual>
-        <visual name="line_red_area1_2_visual">
-          <pose>1.7595 0.7630 0.0010 0 0 0</pose>
+        <collision name="red_area1_divider_collision">
+          <pose>0.8380 0.7570 0.0445 0 0 0</pose>
           <geometry>
             <box>
-              <size>3.4430 0.0500 0.0020</size>
+              <size>1.6000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="red_area1_divider_visual">
+          <pose>0.8380 0.7570 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.6000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="blue_area1_divider_collision">
+          <pose>6.1620 0.7570 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.6000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="blue_area1_divider_visual">
+          <pose>6.1620 0.7570 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.6000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="red_slalom_vertical_collision">
+          <pose>1.6190 3.8690 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.0380 3.9860 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="red_slalom_vertical_visual">
+          <pose>1.6190 3.8690 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.0380 3.9860 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="blue_slalom_vertical_collision">
+          <pose>5.3810 3.8690 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.0380 3.9860 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="blue_slalom_vertical_visual">
+          <pose>5.3810 3.8690 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.0380 3.9860 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="red_slalom_top_bar_collision">
+          <pose>0.8190 5.8430 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.5620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="red_slalom_top_bar_visual">
+          <pose>0.8190 5.8430 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.5620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="blue_slalom_top_bar_collision">
+          <pose>6.1810 5.8430 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.5620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="blue_slalom_top_bar_visual">
+          <pose>6.1810 5.8430 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.5620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="red_slalom_baffle_low_collision">
+          <pose>0.2880 2.6290 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="red_slalom_baffle_low_visual">
+          <pose>0.2880 2.6290 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="blue_slalom_baffle_low_collision">
+          <pose>6.7120 2.6290 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="blue_slalom_baffle_low_visual">
+          <pose>6.7120 2.6290 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="red_slalom_baffle_mid_collision">
+          <pose>1.3500 3.6670 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="red_slalom_baffle_mid_visual">
+          <pose>1.3500 3.6670 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="blue_slalom_baffle_mid_collision">
+          <pose>5.6500 3.6670 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="blue_slalom_baffle_mid_visual">
+          <pose>5.6500 3.6670 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="red_slalom_baffle_high_collision">
+          <pose>0.2880 4.7050 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="red_slalom_baffle_high_visual">
+          <pose>0.2880 4.7050 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="blue_slalom_baffle_high_collision">
+          <pose>6.7120 4.7050 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="blue_slalom_baffle_high_visual">
+          <pose>6.7120 4.7050 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.5000 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="red_weed_div_south_collision">
+          <pose>3.1810 2.9810 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.2620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="red_weed_div_south_visual">
+          <pose>3.1810 2.9810 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.2620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="blue_weed_div_south_collision">
+          <pose>3.8190 2.9810 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.2620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="blue_weed_div_south_visual">
+          <pose>3.8190 2.9810 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.2620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="red_weed_div_north_collision">
+          <pose>3.1810 4.9810 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.2620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="red_weed_div_north_visual">
+          <pose>3.1810 4.9810 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.2620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <collision name="blue_weed_div_north_collision">
+          <pose>3.8190 4.9810 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.2620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="blue_weed_div_north_visual">
+          <pose>3.8190 4.9810 0.0445 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.2620 0.0380 0.0890</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.62 0.43 0.25 1</ambient>
+            <diffuse>0.62 0.43 0.25 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <visual name="line_red_area1_2_visual">
+          <pose>2.5595 0.7630 0.0010 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>1.8430 0.0500 0.0020</size>
             </box>
           </geometry>
           <material>
@@ -471,10 +807,36 @@
           </material>
         </visual>
         <visual name="line_blue_area1_2_visual">
-          <pose>5.2405 0.7630 0.0010 0 0 0</pose>
+          <pose>4.4405 0.7630 0.0010 0 0 0</pose>
           <geometry>
             <box>
-              <size>3.4430 0.0500 0.0020</size>
+              <size>1.8430 0.0500 0.0020</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.95 0.95 0.95 1</ambient>
+            <diffuse>0.95 0.95 0.95 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <visual name="line_red_weed_west_visual">
+          <pose>3.0250 3.8500 0.0010 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.0500 6.2240 0.0020</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.95 0.95 0.95 1</ambient>
+            <diffuse>0.95 0.95 0.95 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+        <visual name="line_blue_weed_east_visual">
+          <pose>3.9750 3.8500 0.0010 0 0 0</pose>
+          <geometry>
+            <box>
+              <size>0.0500 6.2240 0.0020</size>
             </box>
           </geometry>
           <material>
@@ -600,63 +962,11 @@
             <specular>0.1 0.1 0.1 1</specular>
           </material>
         </visual>
-        <visual name="line_red_sakura_south_visual">
-          <pose>0.3130 4.6990 0.0010 0 0 0</pose>
-          <geometry>
-            <box>
-              <size>0.5500 0.0500 0.0020</size>
-            </box>
-          </geometry>
-          <material>
-            <ambient>0.95 0.95 0.95 1</ambient>
-            <diffuse>0.95 0.95 0.95 1</diffuse>
-            <specular>0.1 0.1 0.1 1</specular>
-          </material>
-        </visual>
-        <visual name="line_red_herbicide_div_visual">
-          <pose>0.3130 5.8430 0.0010 0 0 0</pose>
-          <geometry>
-            <box>
-              <size>0.5500 0.0380 0.0020</size>
-            </box>
-          </geometry>
-          <material>
-            <ambient>0.95 0.95 0.95 1</ambient>
-            <diffuse>0.95 0.95 0.95 1</diffuse>
-            <specular>0.1 0.1 0.1 1</specular>
-          </material>
-        </visual>
         <visual name="line_blue_sakura_west_visual">
           <pose>6.4370 5.8430 0.0010 0 0 0</pose>
           <geometry>
             <box>
               <size>0.0500 2.2380 0.0020</size>
-            </box>
-          </geometry>
-          <material>
-            <ambient>0.95 0.95 0.95 1</ambient>
-            <diffuse>0.95 0.95 0.95 1</diffuse>
-            <specular>0.1 0.1 0.1 1</specular>
-          </material>
-        </visual>
-        <visual name="line_blue_sakura_south_visual">
-          <pose>6.6870 4.6990 0.0010 0 0 0</pose>
-          <geometry>
-            <box>
-              <size>0.5500 0.0500 0.0020</size>
-            </box>
-          </geometry>
-          <material>
-            <ambient>0.95 0.95 0.95 1</ambient>
-            <diffuse>0.95 0.95 0.95 1</diffuse>
-            <specular>0.1 0.1 0.1 1</specular>
-          </material>
-        </visual>
-        <visual name="line_blue_herbicide_div_visual">
-          <pose>6.6870 5.8430 0.0010 0 0 0</pose>
-          <geometry>
-            <box>
-              <size>0.5500 0.0380 0.0020</size>
             </box>
           </geometry>
           <material>
