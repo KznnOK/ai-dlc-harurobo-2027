@@ -18,6 +18,7 @@
 ## 3. ROS 2 / Docker / CI 固有の罠
 - **[2026-12-22] ローカル単体テストと Gazebo 結合テストの分離**: Antigravity リモートエージェントには Gazebo / `pytest-bdd` が無いため、プッシュ前は `pytest tests/` で軽量単体テストを検証し、`features/steps/` 配下の Gazebo BDD テスト（`@pytest.mark.gazebo`）は GitHub Actions 上の Docker コンテナで `pytest -v` として実行する。
 - **[2026-12-22] GHCR のイメージ名は小文字必須**: GitHub リポジトリ名に大文字（例：`KznnOK/...`）が含まれる場合、GHCR では小文字化（`${GITHUB_REPOSITORY,,}` または `docker/metadata-action`）が必要。
+- **[2026-12-22] Docker Hub の ROS ベースイメージ名**: `humble-ros-base` / `humble-ros-core` は Docker Official Image の **`ros:humble-ros-base`** にあり、`osrf/ros:humble-ros-base` は存在しない（`osrf/ros` は `desktop` / `desktop-full` / `simulation` 等のみ）。
 
 ## 4. 実機・ハードウェア固有の制約
 - （例：センサノイズ、アクチュエータ上限、実機とシミュレーションの差分など）

@@ -48,7 +48,7 @@
 - **日付**: 2026-12-22
 - **ステータス**: 承認済み
 - **決定内容**:
-  CI・シミュレーション環境のベースとして Ubuntu 22.04 上の ROS 2 Humble + Gazebo Fortress（Ignition Gazebo 6）を採用する。Docker イメージは `osrf/ros:humble-ros-base` をベースに `ros-humble-ros-gz-sim`・`ros-humble-ros-gz-bridge` と `pytest` / `pytest-bdd` のみを `--no-install-recommends` で導入する軽量ヘッドレス構成とする。
+  CI・シミュレーション環境のベースとして Ubuntu 22.04 上の ROS 2 Humble + Gazebo Fortress（Ignition Gazebo 6）を採用する。Docker イメージは `ros:humble-ros-base` をベースに `ros-humble-ros-gz-sim`・`ros-humble-ros-gz-bridge` と `pytest` / `pytest-bdd` のみを `--no-install-recommends` で導入する軽量ヘッドレス構成とする。
 - **理由**:
   ローカル開発環境（WSL / Ubuntu 22.04 / ROS 2 Humble / Gazebo Fortress 6.18.0）とバージョンを統一し、環境差異によるトラブルを防ぐため。また `ros-base` ベース＋最小パッケージ構成とすることで GitHub Actions ランナーのディスク容量圧迫を防ぐため。
 
