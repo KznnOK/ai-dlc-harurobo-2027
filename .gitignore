@@ -1,0 +1,45 @@
+# === 誤コミット防止（公式配布物PDF・機密情報） ===
+*.pdf
+*.PDF
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+token.json
+
+# === ROS 2 ===
+build/
+install/
+log/
+
+# === Python ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# === Gazebo / シミュレーション一時ログ・出力 ===
+*.log
+.gz/
+sim/eval/output/
+sim/eval/results/
+
+# === OS・エディタ固有ファイル ===
+.DS_Store
+Thumbs.db
+Desktop.ini
+*~
+*.swp
+*.swo
+.vscode/
+.idea/
