@@ -40,4 +40,4 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -w /workspace \
             "${IMAGE}" \
-            bash -c "set -euo pipefail && source /opt/ros/humble/setup.bash && colcon build --base-paths src && source install/setup.bash && pytest -v"
+            bash -c "set -eo pipefail && source /opt/ros/humble/setup.bash && colcon build --base-paths src && source install/setup.bash && pytest -v"
