@@ -12,7 +12,7 @@ from harurobo_control.omni_kinematics import (
     Omni4XKinematics,
     WheelSpeeds,
 )
-from harurobo_control.waypoint_controller import WaypointController
+from harurobo_control.waypoint_controller import WaypointController, WaypointSequenceController
 from sim.eval.ros2_runner import (
     build_bridge_command,
     build_navigator_command,
@@ -86,6 +86,22 @@ def test_waypoint_controller_diagonal_drive_and_safety_clamp() -> None:
     unsafe_ctrl = WaypointController(target_x=5.0, target_y=1.40, max_safe_x_m=3.00)
     safe_cmd = unsafe_ctrl.compute(x=3.05, y=1.40, yaw=0.0)
     assert safe_cmd.vx <= 0.0
+
+
+def test_waypoint_sequence_controller_clears_fence_then_enters_area2() -> None:
+    seq = WaypointSequenceController(waypoints=((2.20, 0.388), (2.20, 1.40)))
+    cmd1 = seq.compute(x=0.388, y=0.388, yaw=0.0)
+    assert not cmd1.arrived and cmd1.vx > 0.0 and abs(cmd1.vy) < 1e-6
+    assert seq.current_index == 0
+
+    # Once at waypoint 1 (2.20, 0.388), advances to waypoint 2 (2.20, 1.40) and drives +Y
+    cmd2 = seq.compute(x=2.20, y=0.388, yaw=0.0)
+    assert not cmd2.arrived and cmd2.vy > 0.0 and abs(cmd2.vx) < 1e-6
+    assert seq.current_index == 1
+
+    # Once at waypoint 2, reports arrived
+    cmd3 = seq.compute(x=2.20, y=1.40, yaw=0.0)
+    assert cmd3.arrived and cmd3.vx == 0.0 and cmd3.vy == 0.0
 
 
 def test_ros2_runner_command_builders_and_wheel_echo_parser() -> None:

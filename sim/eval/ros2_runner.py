@@ -69,7 +69,7 @@ def build_bridge_command() -> list[str]:
 
 
 def build_navigator_command(
-    target_x: float = 1.40,
+    target_x: float = 2.20,
     target_y: float = 1.40,
     max_speed: float = 0.60,
     wheel_diameter: float = 0.125,
@@ -205,7 +205,7 @@ def _terminate_proc(proc: subprocess.Popen[str]) -> None:
 
 def run_ros2_area2_navigation_test(
     world_path: str | Path,
-    target_x: float = 1.40,
+    target_x: float = 2.20,
     target_y: float = 1.40,
     arrival_margin: float = 0.12,
     wall_timeout_sec: float = 45.0,

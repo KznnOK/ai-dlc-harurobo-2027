@@ -79,6 +79,27 @@ def test_field_sdf_matches_official_rulebook_dimensions() -> None:
     assert math.isclose(RED_START_ZONE.depth, 0.700, abs_tol=1e-6)
     assert len(COMMON_ZONES) == 12
 
+    # Interior slalom & Area 1/2 divider wood walls exist on both Red & Blue courts (height 89mm)
+    for wall_name in (
+        "red_area1_divider",
+        "red_slalom_vertical",
+        "red_slalom_top_bar",
+        "red_slalom_baffle_low",
+        "red_slalom_baffle_mid",
+        "red_slalom_baffle_high",
+        "red_weed_div_south",
+        "red_weed_div_north",
+        "blue_area1_divider",
+        "blue_slalom_vertical",
+        "blue_slalom_baffle_low",
+        "blue_slalom_baffle_mid",
+        "blue_slalom_baffle_high",
+    ):
+        col = link.find(f"collision[@name='{wall_name}_collision']")
+        assert col is not None, f"Missing interior wall collision: {wall_name}"
+        dims = [float(v) for v in (col.findtext("geometry/box/size") or "").split()]
+        assert math.isclose(dims[2], WOOD_HEIGHT_M, abs_tol=1e-6)
+
 
 def test_legacy_field_stl_is_removed() -> None:
     assert not (REPO_ROOT / "sim" / "worlds" / "meshes" / "field.stl").exists()

@@ -145,6 +145,39 @@ def build_wood_frame_boxes() -> list[BoxSpec]:
                 WOOD_RGBA,
             )
         )
+
+    # Interior Area 1/2 divider, Area 2 slalom baffles, and Weed zone dividers (Fig. 4)
+    # Defined on Red court (X < 3.5m) and mirrored symmetrically to Blue court (X > 3.5m)
+    red_interior = [
+        # Area 1 / Area 2 horizontal wood divider above Red Start Zone (preserves exact 700x700mm start zone!)
+        BoxSpec("red_area1_divider", w, 1.638, AREA1_Y_MAX, AREA1_Y_MAX + w, 0.0, h, WOOD_RGBA),
+        # Slalom vertical spine (1100mm south opening 0.776..1.876, 1100mm north opening 5.862..6.962)
+        BoxSpec("red_slalom_vertical", 1.600, 1.638, 1.876, 5.862, 0.0, h, WOOD_RGBA),
+        # Top horizontal bar connecting west outer wall to slalom spine (below Herbicide zone)
+        BoxSpec("red_slalom_top_bar", w, 1.600, 5.824, 5.862, 0.0, h, WOOD_RGBA),
+        # 3 alternating 500mm slalom baffles (Fig. 4: 1000mm / 1000mm / 1100mm vertical spacing)
+        BoxSpec("red_slalom_baffle_low", w, 0.538, 2.610, 2.648, 0.0, h, WOOD_RGBA),
+        BoxSpec("red_slalom_baffle_mid", 1.100, 1.600, 3.648, 3.686, 0.0, h, WOOD_RGBA),
+        BoxSpec("red_slalom_baffle_high", w, 0.538, 4.686, 4.724, 0.0, h, WOOD_RGBA),
+        # Weed zone horizontal dividers extending from Common Zone left rail (X=3.050..3.312)
+        BoxSpec("red_weed_div_south", 3.050, COMMON_ZONE_RAIL_LEFT_MIN_X, 2.962, 3.000, 0.0, h, WOOD_RGBA),
+        BoxSpec("red_weed_div_north", 3.050, COMMON_ZONE_RAIL_LEFT_MIN_X, 4.962, 5.000, 0.0, h, WOOD_RGBA),
+    ]
+    for box in red_interior:
+        boxes.append(box)
+        boxes.append(
+            BoxSpec(
+                box.name.replace("red_", "blue_", 1),
+                L - box.x_max,
+                L - box.x_min,
+                box.y_min,
+                box.y_max,
+                box.z_min,
+                box.z_max,
+                box.rgba,
+                collidable=box.collidable,
+            )
+        )
     return boxes
 
 
@@ -154,9 +187,12 @@ def build_marking_boxes() -> list[BoxSpec]:
     tw = START_TAPE_WIDTH_M
     z0, z1 = 0.000, 0.002
     marks: list[BoxSpec] = [
-        # Area 1 / Area 2 horizontal white boundary across Red & Blue courts
-        BoxSpec("line_red_area1_2", COURT_INNER_MIN_M, CENTER_WOOD_MIN_X, AREA1_Y_MAX, AREA1_Y_MAX + lw, z0, z1, WHITE_RGBA, collidable=False),
-        BoxSpec("line_blue_area1_2", CENTER_WOOD_MAX_X, COURT_INNER_MAX_M, AREA1_Y_MAX, AREA1_Y_MAX + lw, z0, z1, WHITE_RGBA, collidable=False),
+        # Area 1 / Area 2 horizontal white boundary across open passage (X=1.638..3.481 & symmetric)
+        BoxSpec("line_red_area1_2", 1.638, CENTER_WOOD_MIN_X, AREA1_Y_MAX, AREA1_Y_MAX + lw, z0, z1, WHITE_RGBA, collidable=False),
+        BoxSpec("line_blue_area1_2", CENTER_WOOD_MAX_X, FIELD_SIZE_M - 1.638, AREA1_Y_MAX, AREA1_Y_MAX + lw, z0, z1, WHITE_RGBA, collidable=False),
+        # Weed zone vertical white boundaries (X=3.000..3.050 & symmetric)
+        BoxSpec("line_red_weed_west", 3.000, 3.050, AREA1_Y_MAX, COURT_INNER_MAX_M, z0, z1, WHITE_RGBA, collidable=False),
+        BoxSpec("line_blue_weed_east", FIELD_SIZE_M - 3.050, FIELD_SIZE_M - 3.000, AREA1_Y_MAX, COURT_INNER_MAX_M, z0, z1, WHITE_RGBA, collidable=False),
         # Red & Blue Dice Zone left/right vertical white lines
         BoxSpec("line_red_dice_boundary", RED_DICE_ZONE.x_min - lw, RED_DICE_ZONE.x_min, COURT_INNER_MIN_M, AREA1_Y_MAX, z0, z1, WHITE_RGBA, collidable=False),
         BoxSpec("line_blue_dice_boundary", FIELD_SIZE_M - RED_DICE_ZONE.x_min, FIELD_SIZE_M - RED_DICE_ZONE.x_min + lw, COURT_INNER_MIN_M, AREA1_Y_MAX, z0, z1, WHITE_RGBA, collidable=False),
@@ -171,11 +207,7 @@ def build_marking_boxes() -> list[BoxSpec]:
         BoxSpec("tape_blue_start_north", BLUE_START_ZONE.x_min - tw, BLUE_START_ZONE.x_max, BLUE_START_ZONE.y_max - tw, BLUE_START_ZONE.y_max, z0, z1, BLUE_TAPE_RGBA, collidable=False),
         # Sakura & Herbicide zone boundary lines (Red court + symmetric Blue court)
         BoxSpec("line_red_sakura_east", RED_SAKURA_ZONE.x_max, RED_SAKURA_ZONE.x_max + lw, RED_SAKURA_ZONE.y_min, RED_HERBICIDE_ZONE.y_max, z0, z1, WHITE_RGBA, collidable=False),
-        BoxSpec("line_red_sakura_south", COURT_INNER_MIN_M, RED_SAKURA_ZONE.x_max + lw, RED_SAKURA_ZONE.y_min - lw, RED_SAKURA_ZONE.y_min, z0, z1, WHITE_RGBA, collidable=False),
-        BoxSpec("line_red_herbicide_div", COURT_INNER_MIN_M, RED_SAKURA_ZONE.x_max + lw, RED_SAKURA_ZONE.y_max, RED_HERBICIDE_ZONE.y_min, z0, z1, WHITE_RGBA, collidable=False),
         BoxSpec("line_blue_sakura_west", FIELD_SIZE_M - RED_SAKURA_ZONE.x_max - lw, FIELD_SIZE_M - RED_SAKURA_ZONE.x_max, RED_SAKURA_ZONE.y_min, RED_HERBICIDE_ZONE.y_max, z0, z1, WHITE_RGBA, collidable=False),
-        BoxSpec("line_blue_sakura_south", FIELD_SIZE_M - RED_SAKURA_ZONE.x_max - lw, COURT_INNER_MAX_M, RED_SAKURA_ZONE.y_min - lw, RED_SAKURA_ZONE.y_min, z0, z1, WHITE_RGBA, collidable=False),
-        BoxSpec("line_blue_herbicide_div", FIELD_SIZE_M - RED_SAKURA_ZONE.x_max - lw, COURT_INNER_MAX_M, RED_SAKURA_ZONE.y_max, RED_HERBICIDE_ZONE.y_min, z0, z1, WHITE_RGBA, collidable=False),
     ]
     return marks
 

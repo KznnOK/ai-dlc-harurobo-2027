@@ -11,7 +11,7 @@ from rclpy.node import Node
 from std_msgs.msg import Float64MultiArray, String
 
 from harurobo_control.omni_kinematics import DEFAULT_WHEEL_DIAMETER_M, Omni4XKinematics
-from harurobo_control.waypoint_controller import WaypointController
+from harurobo_control.waypoint_controller import WaypointSequenceController
 
 
 def _yaw_from_quaternion(qx: float, qy: float, qz: float, qw: float) -> float:
@@ -26,15 +26,22 @@ class Area2NavigatorNode(Node):
     def __init__(self) -> None:
         super().__init__("area2_navigator")
 
-        self.declare_parameter("target_x", 1.40)
+        # Default 2-waypoint route clears the Area 1/2 wood divider (X=0.038..1.638m)
+        self.declare_parameter("via_x", 2.20)
+        self.declare_parameter("via_y", 0.388)
+        self.declare_parameter("target_x", 2.20)
         self.declare_parameter("target_y", 1.40)
         self.declare_parameter("max_speed", 0.60)
-        self.declare_parameter("tolerance", 0.05)
+        self.declare_parameter("tolerance", 0.06)
         self.declare_parameter("wheel_diameter", DEFAULT_WHEEL_DIAMETER_M)
 
-        self._controller = WaypointController(
-            target_x=float(self.get_parameter("target_x").value),
-            target_y=float(self.get_parameter("target_y").value),
+        via_x = float(self.get_parameter("via_x").value)
+        via_y = float(self.get_parameter("via_y").value)
+        target_x = float(self.get_parameter("target_x").value)
+        target_y = float(self.get_parameter("target_y").value)
+
+        self._controller = WaypointSequenceController(
+            waypoints=((via_x, via_y), (target_x, target_y)),
             max_speed_mps=float(self.get_parameter("max_speed").value),
             arrival_tolerance_m=float(self.get_parameter("tolerance").value),
         )
@@ -52,8 +59,9 @@ class Area2NavigatorNode(Node):
         self._timer = self.create_timer(0.05, self._on_timer)
 
         self.get_logger().info(
-            f"Area2Navigator started: target=({self._controller.target_x:.2f}, "
-            f"{self._controller.target_y:.2f}), wheel_d={self._kinematics.wheel_diameter_m:.3f}m"
+            f"Area2Navigator started: via=({via_x:.2f}, {via_y:.2f}) -> "
+            f"target=({target_x:.2f}, {target_y:.2f}), "
+            f"wheel_d={self._kinematics.wheel_diameter_m:.3f}m"
         )
 
     def _on_odom(self, msg: Odometry) -> None:
