@@ -8,9 +8,11 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from sim.eval.robot_runner import (
+    OdometryStreamParser,
     RobotPose,
     build_publish_twist_command,
     build_read_odometry_command,
+    build_stream_odometry_command,
     format_twist_msg,
     is_upright_on_floor,
     parse_odometry_text,
@@ -208,3 +210,54 @@ def test_twist_and_stability_helpers() -> None:
     assert is_upright_on_floor(ok)
     assert not is_upright_on_floor(tipped)
     assert not is_upright_on_floor(sunk)
+
+
+def test_odometry_stream_parser_multi_message() -> None:
+    assert build_stream_odometry_command("/model/harurobo/odometry") == [
+        "stdbuf",
+        "-oL",
+        "ign",
+        "topic",
+        "-e",
+        "-t",
+        "/model/harurobo/odometry",
+    ]
+    stream_text = """header {
+  stamp {
+    sec: 1
+    nsec: 0
+  }
+}
+pose {
+  position {
+    x: 0.5
+    y: 0.35
+  }
+  orientation {
+    w: 1
+  }
+}
+
+header {
+  stamp {
+    sec: 1
+    nsec: 500000000
+  }
+}
+pose {
+  position {
+    x: 1.0
+    y: 0.35
+  }
+  orientation {
+    w: 1
+  }
+}
+
+"""
+    parser = OdometryStreamParser()
+    parsed = [p for line in stream_text.splitlines() if (p := parser.feed_line(line)) is not None]
+    assert len(parsed) == 2
+    assert math.isclose(parsed[0].x, 0.5, abs_tol=1e-6)
+    assert math.isclose(parsed[1].x, 1.0, abs_tol=1e-6)
+    assert math.isclose(parsed[1].sim_time, 1.5, abs_tol=1e-9)

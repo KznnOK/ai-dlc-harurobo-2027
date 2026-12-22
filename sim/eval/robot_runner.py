@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from typing import Mapping
 import uuid
@@ -72,7 +73,7 @@ def quaternion_to_rpy(qx: float, qy: float, qz: float, qw: float) -> tuple[float
 
 
 def parse_odometry_text(text: str) -> RobotPose:
-    """Parse protobuf text output from `ign topic -e -n 1 -t <odometry_topic>`."""
+    """Parse protobuf text output from `ign topic -e -t <odometry_topic>`."""
     stack: list[str] = []
     sec = 0
     nsec = 0
@@ -132,6 +133,50 @@ def parse_odometry_text(text: str) -> RobotPose:
     )
 
 
+class OdometryStreamParser:
+    """Incremental line-by-line parser for continuous `ign topic -e` output."""
+
+    def __init__(self) -> None:
+        self._lines: list[str] = []
+        self._depth: int = 0
+        self._has_pose: bool = False
+
+    def feed_line(self, raw_line: str) -> RobotPose | None:
+        stripped = raw_line.strip()
+
+        # Blank line at top level separates consecutive protobuf DebugString messages
+        if not stripped:
+            if self._depth == 0 and self._has_pose:
+                return self._flush()
+            return None
+
+        # Also handle back-to-back messages if blank line is absent
+        if stripped == "header {" and self._depth == 0 and self._has_pose:
+            pose = self._flush()
+            self._lines.append(raw_line)
+            self._depth = 1
+            return pose
+
+        self._lines.append(raw_line)
+        if stripped.endswith("{"):
+            if self._depth == 0 and stripped.startswith("pose"):
+                self._has_pose = True
+            self._depth += 1
+        elif stripped == "}":
+            self._depth = max(0, self._depth - 1)
+        return None
+
+    def _flush(self) -> RobotPose | None:
+        text = "\n".join(self._lines)
+        self._lines.clear()
+        self._depth = 0
+        self._has_pose = False
+        try:
+            return parse_odometry_text(text)
+        except ValueError:
+            return None
+
+
 def format_twist_msg(vx: float = 0.0, vy: float = 0.0, wz: float = 0.0) -> str:
     """Format an `ignition.msgs.Twist` protobuf text payload."""
     return (
@@ -162,6 +207,11 @@ def build_publish_twist_command(
 def build_read_odometry_command(topic: str) -> list[str]:
     """Build `ign topic` echo command to read a single Odometry sample."""
     return ["ign", "topic", "-e", "-n", "1", "-t", topic]
+
+
+def build_stream_odometry_command(topic: str) -> list[str]:
+    """Build line-buffered streaming `ign topic -e` command (50 Hz without per-call startup)."""
+    return ["stdbuf", "-oL", "ign", "topic", "-e", "-t", topic]
 
 
 def is_upright_on_floor(
@@ -196,46 +246,73 @@ def _publish_twist(
     )
 
 
-def _read_odometry_once(
-    topic: str,
-    env: Mapping[str, str],
-    timeout_sec: float = 2.5,
-) -> RobotPose | None:
-    try:
-        completed = subprocess.run(
-            build_read_odometry_command(topic),
-            capture_output=True,
+class _OdometryStream:
+    """Background reader streaming RobotPose messages at full Gazebo publish rate."""
+
+    def __init__(self, topic: str, env: Mapping[str, str]) -> None:
+        self._proc = subprocess.Popen(
+            build_stream_odometry_command(topic),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
+            bufsize=1,
             env=dict(env),
-            timeout=timeout_sec,
-            check=False,
         )
-    except subprocess.TimeoutExpired:
-        return None
-    if completed.returncode != 0 or not completed.stdout.strip():
-        return None
-    try:
-        return parse_odometry_text(completed.stdout)
-    except ValueError:
-        return None
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._poses: list[RobotPose] = []
+        self._closed = False
+        self._thread = threading.Thread(target=self._reader_loop, daemon=True)
+        self._thread.start()
 
+    def _reader_loop(self) -> None:
+        parser = OdometryStreamParser()
+        assert self._proc.stdout is not None
+        try:
+            for line in self._proc.stdout:
+                pose = parser.feed_line(line)
+                if pose is not None:
+                    with self._cond:
+                        self._poses.append(pose)
+                        self._cond.notify_all()
+        finally:
+            with self._cond:
+                self._closed = True
+                self._cond.notify_all()
 
-def _wait_for_odometry(
-    topic: str,
-    env: Mapping[str, str],
-    deadline: float,
-) -> RobotPose | None:
-    while time.monotonic() < deadline:
-        remaining = deadline - time.monotonic()
-        pose = _read_odometry_once(topic, env=env, timeout_sec=min(2.0, max(0.5, remaining)))
-        if pose is not None:
-            return pose
-        time.sleep(0.1)
-    return None
+    def wait_next(self, after_count: int, deadline: float) -> RobotPose | None:
+        with self._cond:
+            while len(self._poses) <= after_count and not self._closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self._cond.wait(timeout=min(0.2, remaining))
+            if len(self._poses) > after_count:
+                return self._poses[-1]
+            return None
+
+    def snapshot(self) -> tuple[RobotPose, ...]:
+        with self._lock:
+            return tuple(self._poses)
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._poses)
+
+    def close(self) -> None:
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=3.0)
+        self._thread.join(timeout=2.0)
 
 
 def _run_with_gazebo_server(
     world_path: str | Path,
+    odom_topic: str,
     body_fn,
     wall_timeout_sec: float,
 ) -> DriveEvaluationResult:
@@ -247,7 +324,6 @@ def _run_with_gazebo_server(
     # Isolate transport partition per test run so concurrent/sequential runs never cross-talk
     env["IGN_PARTITION"] = f"harurobo_ci_{uuid.uuid4().hex[:8]}"
 
-    poses: list[RobotPose] = []
     timed_out = False
     deadline = time.monotonic() + wall_timeout_sec
 
@@ -258,9 +334,12 @@ def _run_with_gazebo_server(
             stderr=subprocess.STDOUT,
             env=env,
         )
+        stream = _OdometryStream(odom_topic, env=env)
         try:
-            timed_out = body_fn(proc, env, deadline, poses)
+            timed_out = body_fn(proc, stream, env, deadline)
         finally:
+            poses = stream.snapshot()
+            stream.close()
             if proc.poll() is None:
                 proc.terminate()
                 try:
@@ -274,7 +353,7 @@ def _run_with_gazebo_server(
 
     fatal_errors = tuple(find_fatal_log_errors(gazebo_output))
     return DriveEvaluationResult(
-        poses=tuple(poses),
+        poses=poses,
         gazebo_output=gazebo_output,
         fatal_errors=fatal_errors,
         timed_out=timed_out,
@@ -289,69 +368,100 @@ def run_idle_stability_test(
 ) -> DriveEvaluationResult:
     """Run headless Gazebo with zero velocity command and sample poses for `duration_sim_sec`."""
 
-    def _body(proc, env, deadline, poses):
-        first = _wait_for_odometry(odom_topic, env=env, deadline=deadline)
+    def _body(proc, stream: _OdometryStream, env, deadline: float) -> bool:
+        first = stream.wait_next(after_count=0, deadline=deadline)
         if first is None:
             return True
-        poses.append(first)
         target_sim_time = first.sim_time + duration_sim_sec
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 return False
-            pose = _read_odometry_once(odom_topic, env=env, timeout_sec=2.0)
-            if pose is not None:
-                poses.append(pose)
-                if pose.sim_time >= target_sim_time:
-                    return False
-            time.sleep(0.05)
+            pose = stream.wait_next(after_count=stream.count(), deadline=deadline)
+            if pose is not None and pose.sim_time >= target_sim_time:
+                return False
         return True
 
-    return _run_with_gazebo_server(world_path, _body, wall_timeout_sec=wall_timeout_sec)
+    return _run_with_gazebo_server(
+        world_path,
+        odom_topic=odom_topic,
+        body_fn=_body,
+        wall_timeout_sec=wall_timeout_sec,
+    )
 
 
 def run_area2_entry_drive_test(
     world_path: str | Path,
-    target_x: float = 2.20,
+    target_x: float = 2.05,
     target_y: float = 1.25,
-    speed_mps: float = 0.8,
+    speed_mps: float = 0.5,
     cmd_vel_topic: str = DEFAULT_CMD_VEL_TOPIC,
     odom_topic: str = DEFAULT_ODOM_TOPIC,
     wall_timeout_sec: float = 45.0,
 ) -> DriveEvaluationResult:
     """Drive from Red Start Zone (+X past fence, then +Y into Area 2) via `cmd_vel`."""
 
-    def _drive_until(proc, env, deadline, poses, vx: float, vy: float, done_fn) -> bool:
+    def _drive_leg(
+        proc,
+        stream: _OdometryStream,
+        env,
+        deadline: float,
+        vx: float,
+        vy: float,
+        done_fn,
+    ) -> bool:
+        _publish_twist(cmd_vel_topic, vx=vx, vy=vy, wz=0.0, env=env)
+        last_pub = time.monotonic()
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 return True
-            _publish_twist(cmd_vel_topic, vx=vx, vy=vy, wz=0.0, env=env)
-            pose = _read_odometry_once(odom_topic, env=env, timeout_sec=2.0)
-            if pose is not None:
-                poses.append(pose)
-                if done_fn(pose):
-                    return False
-            time.sleep(0.05)
+            pose = stream.wait_next(after_count=stream.count(), deadline=deadline)
+            if pose is None:
+                continue
+            if done_fn(pose):
+                return False
+            # Re-publish periodically only if still moving toward target (handles discovery lag)
+            if time.monotonic() - last_pub >= 1.5:
+                _publish_twist(cmd_vel_topic, vx=vx, vy=vy, wz=0.0, env=env)
+                last_pub = time.monotonic()
         return True
 
-    def _body(proc, env, deadline, poses):
-        first = _wait_for_odometry(odom_topic, env=env, deadline=deadline)
+    def _body(proc, stream: _OdometryStream, env, deadline: float) -> bool:
+        first = stream.wait_next(after_count=0, deadline=deadline)
         if first is None:
             return True
-        poses.append(first)
 
-        # Leg 1: move +X along Area 1 past the Area 1/2 fence (which ends at X=1.638m)
-        if _drive_until(proc, env, deadline, poses, vx=speed_mps, vy=0.0, done_fn=lambda p: p.x >= target_x):
+        # Leg 1: move +X along Area 1 past the Area 1/2 fence (ends at X=1.638m; corridor center ~2.25m)
+        if _drive_leg(
+            proc,
+            stream,
+            env,
+            deadline,
+            vx=speed_mps,
+            vy=0.0,
+            done_fn=lambda p: p.x >= target_x,
+        ):
             return True
 
         # Leg 2: move +Y through the open passage into Area 2 (Y > 0.70m)
-        if _drive_until(proc, env, deadline, poses, vx=0.0, vy=speed_mps, done_fn=lambda p: p.y >= target_y):
+        if _drive_leg(
+            proc,
+            stream,
+            env,
+            deadline,
+            vx=0.0,
+            vy=speed_mps,
+            done_fn=lambda p: p.y >= target_y,
+        ):
             return True
 
-        # Stop cleanly and record final pose
+        # Stop cleanly and collect one post-stop confirmation sample
         _publish_twist(cmd_vel_topic, vx=0.0, vy=0.0, wz=0.0, env=env)
-        final_sample = _read_odometry_once(odom_topic, env=env, timeout_sec=2.0)
-        if final_sample is not None:
-            poses.append(final_sample)
+        stream.wait_next(after_count=stream.count(), deadline=min(deadline, time.monotonic() + 2.0))
         return False
 
-    return _run_with_gazebo_server(world_path, _body, wall_timeout_sec=wall_timeout_sec)
+    return _run_with_gazebo_server(
+        world_path,
+        odom_topic=odom_topic,
+        body_fn=_body,
+        wall_timeout_sec=wall_timeout_sec,
+    )
