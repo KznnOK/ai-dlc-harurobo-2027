@@ -1,0 +1,171 @@
+<?xml version="1.0"?>
+<!-- Kansai Harurobo 2027 (SAKURA AVENUE) 4-wheel 45-deg X-configuration Omni Robot
+     Initial rulebook limits: <= 700x700x700 mm, <= 20 kg
+     Specs: 460x460x300 mm chassis+wheels envelope (<= 500x500x300 mm),
+            total mass 10.0 kg (8.0 kg chassis + 4 x 0.5 kg wheels),
+            4 omni wheels diameter 125 mm (radius 62.5 mm), width 36 mm at 45 deg X-layout. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="harurobo">
+
+  <!-- === Kinematic & geometric parameters === -->
+  <xacro:property name="chassis_x" value="0.460"/>
+  <xacro:property name="chassis_y" value="0.460"/>
+  <xacro:property name="chassis_z" value="0.230"/>
+  <xacro:property name="chassis_bottom_z" value="0.070"/>
+  <xacro:property name="chassis_center_z" value="${chassis_bottom_z + chassis_z / 2.0}"/>
+  <xacro:property name="chassis_mass" value="8.0"/>
+
+  <xacro:property name="wheel_diameter" value="0.125"/>
+  <xacro:property name="wheel_radius" value="${wheel_diameter / 2.0}"/>
+  <xacro:property name="wheel_width" value="0.036"/>
+  <xacro:property name="wheel_mass" value="0.5"/>
+  <xacro:property name="wheel_radial_offset" value="0.240"/>
+  <!-- wheel_radial_offset * cos(45 deg) = 0.1697056 m -->
+  <xacro:property name="wheel_xy" value="${wheel_radial_offset * 0.7071067811865476}"/>
+
+  <xacro:property name="pi_val" value="3.141592653589793"/>
+  <xacro:property name="half_pi" value="${pi_val / 2.0}"/>
+
+  <!-- === Materials === -->
+  <material name="harurobo_red">
+    <color rgba="0.82 0.22 0.26 1.0"/>
+  </material>
+  <material name="harurobo_frame">
+    <color rgba="0.25 0.27 0.30 1.0"/>
+  </material>
+  <material name="omni_tire">
+    <color rgba="0.15 0.15 0.17 1.0"/>
+  </material>
+  <material name="omni_hub">
+    <color rgba="0.88 0.88 0.90 1.0"/>
+  </material>
+  <material name="front_marker">
+    <color rgba="0.98 0.78 0.18 1.0"/>
+  </material>
+
+  <!-- === Base footprint (Z=0.000m floor contact reference) === -->
+  <link name="base_footprint"/>
+
+  <joint name="base_footprint_to_base_link" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 ${chassis_center_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- === Main chassis === -->
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="${chassis_mass}"/>
+      <!-- Solid box inertia for 8.0 kg, 0.46 x 0.46 x 0.23 m -->
+      <inertia
+        ixx="${chassis_mass * (chassis_y * chassis_y + chassis_z * chassis_z) / 12.0}"
+        ixy="0.0" ixz="0.0"
+        iyy="${chassis_mass * (chassis_x * chassis_x + chassis_z * chassis_z) / 12.0}"
+        iyz="0.0"
+        izz="${chassis_mass * (chassis_x * chassis_x + chassis_y * chassis_y) / 12.0}"/>
+    </inertial>
+
+    <visual name="chassis_body">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="${chassis_x} ${chassis_y} ${chassis_z}"/>
+      </geometry>
+      <material name="harurobo_red"/>
+    </visual>
+
+    <!-- +X front direction indicator bar on top of chassis -->
+    <visual name="front_indicator">
+      <origin xyz="${chassis_x / 2.0 - 0.035} 0 ${chassis_z / 2.0 + 0.006}" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.050 0.240 0.012"/>
+      </geometry>
+      <material name="front_marker"/>
+    </visual>
+
+    <collision name="chassis_collision">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="${chassis_x} ${chassis_y} ${chassis_z}"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <!-- === 4-wheel 45-deg X-configuration omni wheel macro === -->
+  <xacro:macro name="omni_wheel" params="name x y yaw_rad">
+    <link name="${name}_link">
+      <inertial>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <mass value="${wheel_mass}"/>
+        <inertia
+          ixx="${wheel_mass * (3.0 * wheel_radius * wheel_radius + wheel_width * wheel_width) / 12.0}"
+          ixy="0.0" ixz="0.0"
+          iyy="${wheel_mass * (3.0 * wheel_radius * wheel_radius + wheel_width * wheel_width) / 12.0}"
+          iyz="0.0"
+          izz="${wheel_mass * wheel_radius * wheel_radius / 2.0}"/>
+      </inertial>
+
+      <visual name="${name}_tire">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+        <material name="omni_tire"/>
+      </visual>
+
+      <visual name="${name}_hub">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius * 0.55}" length="${wheel_width + 0.004}"/>
+        </geometry>
+        <material name="omni_hub"/>
+      </visual>
+
+      <!-- Sphere contact of exact wheel radius (62.5mm) prevents edge snagging in headless DART -->
+      <collision name="${name}_collision">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <sphere radius="${wheel_radius}"/>
+        </geometry>
+      </collision>
+    </link>
+
+    <!-- Mount wheel with its cylinder Z-axis pointing radially outward at angle yaw_rad -->
+    <joint name="${name}_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${name}_link"/>
+      <origin xyz="${x} ${y} ${wheel_radius - chassis_center_z}" rpy="0 ${half_pi} ${yaw_rad}"/>
+      <axis xyz="0 0 1"/>
+      <dynamics damping="0.1"/>
+    </joint>
+
+    <gazebo reference="${name}_link">
+      <mu1>0.01</mu1>
+      <mu2>0.01</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- Front-Left (+45 deg), Front-Right (-45 deg), Rear-Left (+135 deg), Rear-Right (-135 deg) -->
+  <xacro:omni_wheel name="wheel_fl" x="${wheel_xy}"  y="${wheel_xy}"  yaw_rad="${pi_val * 0.25}"/>
+  <xacro:omni_wheel name="wheel_fr" x="${wheel_xy}"  y="${-wheel_xy}" yaw_rad="${-pi_val * 0.25}"/>
+  <xacro:omni_wheel name="wheel_rl" x="${-wheel_xy}" y="${wheel_xy}"  yaw_rad="${pi_val * 0.75}"/>
+  <xacro:omni_wheel name="wheel_rr" x="${-wheel_xy}" y="${-wheel_xy}" yaw_rad="${-pi_val * 0.75}"/>
+
+  <!-- === Gazebo Fortress plugins === -->
+  <gazebo>
+    <plugin
+      filename="ignition-gazebo-velocity-control-system"
+      name="ignition::gazebo::systems::VelocityControl">
+      <topic>/model/harurobo/cmd_vel</topic>
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-odometry-publisher-system"
+      name="ignition::gazebo::systems::OdometryPublisher">
+      <odom_frame>harurobo/odom</odom_frame>
+      <robot_base_frame>harurobo/base_footprint</robot_base_frame>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <odom_topic>/model/harurobo/odometry</odom_topic>
+      <dimensions>3</dimensions>
+    </plugin>
+  </gazebo>
+
+</robot>

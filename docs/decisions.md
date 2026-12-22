@@ -69,3 +69,13 @@
   3. フィールド各ゾーン（赤／青コート、スタートゾーン、エリア 1・2、共通ゾーン 1〜12 等）の座標定数と進入判定ロジックは `sim/worlds/field_map.py` に一元化する。
 - **理由**:
   メカナム・オムニローラーの複雑な接触計算による不安定化を避けつつ全方向移動をヘッドレス CI で高速・決定的に検証でき、今後フィールド CAD/STL を修正する際も `field_map.py` 1 箇所の調整で追従しやすくするため。
+
+## ADR-009: 公式図面準拠パラメトリック SDF フィールド・Ø125mm 4輪オムニ URDF/Xacro・ROS 2 制御連携
+- **日付**: 2026-12-22
+- **ステータス**: 承認済み
+- **決定内容**:
+  1. 暫定の `sim/worlds/meshes/field.stl` を廃止し、`sim/worlds/field_map.py`（公式図面 図 4 準拠：7000×7000 mm・スタートゾーン 700×700 mm・木枠 38×89 mm・白線 50 mm）から `sim/worlds/generate_field_sdf.py` で `<box>` プリミティブ SDF（`field.sdf` / `field_with_robot.sdf`）を自動生成する単一ソース方式へ移行する。
+  2. 足回りは **車輪径 125 mm（半径 62.5 mm）・4 輪 45° X 配置オムニ** とし、`sim/robot/harurobo.urdf.xacro`（および対応する `sim/robot/harurobo/model.sdf`）で定義する。
+  3. ROS 2 パッケージ `src/harurobo_control/`（`ament_python`）を作成し、4 輪オムニ逆/順運動学と自律エリア 2 進入ノード（`area2_navigator`）を実装する。`sim-ci.yml` では `colcon build` 後に `ros_gz_bridge` 経由の結合 BDD テストを実行する。
+- **理由**:
+  公式寸法との誤差（スタートゾーン 76 mm 狭小・木枠高さ 51 mm 不足等）を根本解消し、DART 衝突安定性と保守性を高めると同時に、実機と同じ ROS 2 `/odom`・`/cmd_vel`・4 輪目標角速度（`/wheel_vel_cmd`）構成をヘッドレス CI で継続検証できるようにするため。
