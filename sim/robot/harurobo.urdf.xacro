@@ -1,14 +1,14 @@
 <?xml version="1.0"?>
 <!-- Kansai Harurobo 2027 (SAKURA AVENUE) 4-wheel 45-deg X-configuration Omni Robot
      Initial rulebook limits: <= 700x700x700 mm, <= 20 kg
-     Specs: 460x460x300 mm chassis+wheels envelope (<= 500x500x300 mm),
+     Specs: 500x500x300 mm chassis+wheels envelope,
             total mass 10.0 kg (8.0 kg chassis + 4 x 0.5 kg wheels),
             4 omni wheels diameter 125 mm (radius 62.5 mm), width 36 mm at 45 deg X-layout. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="harurobo">
 
   <!-- === Kinematic & geometric parameters === -->
-  <xacro:property name="chassis_x" value="0.460"/>
-  <xacro:property name="chassis_y" value="0.460"/>
+  <xacro:property name="chassis_x" value="0.500"/>
+  <xacro:property name="chassis_y" value="0.500"/>
   <xacro:property name="chassis_z" value="0.230"/>
   <xacro:property name="chassis_bottom_z" value="0.070"/>
   <xacro:property name="chassis_center_z" value="${chassis_bottom_z + chassis_z / 2.0}"/>
