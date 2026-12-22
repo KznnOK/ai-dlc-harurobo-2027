@@ -1,0 +1,64 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="harurobo_field">
+    <!-- ヘッドレスCI向けに実時間待機なし（real_time_factor=0）で1ms刻みの物理ステップを実行 -->
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>0.0</real_time_factor>
+    </physics>
+
+    <!-- Gazebo Fortress (Ignition Gazebo 6) 必須システムプラグイン -->
+    <plugin
+      filename="ignition-gazebo-physics-system"
+      name="ignition::gazebo::systems::Physics">
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-user-commands-system"
+      name="ignition::gazebo::systems::UserCommands">
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-scene-broadcaster-system"
+      name="ignition::gazebo::systems::SceneBroadcaster">
+    </plugin>
+
+    <gravity>0 0 -9.8</gravity>
+
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="field">
+      <static>true</static>
+      <!-- field.stl は m 単位・Y-up (X:[0,7], Y:[0,0.118], Z:[-7,0]) のため、
+           X 軸まわりに +90 deg 回転して Z-up (X:[0,7], Y:[0,7], Z:[0,0.118]) へ変換する -->
+      <pose>0 0 0 1.5707963267948966 0 0</pose>
+      <link name="field_link">
+        <collision name="field_collision">
+          <geometry>
+            <mesh>
+              <uri>meshes/field.stl</uri>
+              <scale>1 1 1</scale>
+            </mesh>
+          </geometry>
+        </collision>
+        <visual name="field_visual">
+          <geometry>
+            <mesh>
+              <uri>meshes/field.stl</uri>
+              <scale>1 1 1</scale>
+            </mesh>
+          </geometry>
+          <material>
+            <ambient>0.7 0.7 0.7 1</ambient>
+            <diffuse>0.7 0.7 0.7 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

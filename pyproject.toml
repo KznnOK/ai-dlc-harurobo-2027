@@ -1,0 +1,6 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests", "features/steps"]
+markers = [
+    "gazebo: tests requiring headless Gazebo Fortress (ign gazebo / ign sdf)",
+]

@@ -43,3 +43,19 @@
   機体の簡易 3D モデル（URDF/Xacro/SDF）および自作の軽量フィールドデータ（STL：約50.8KB とそれを読み込む SDF）は、本リポジトリ内の `sim/` 配下で直接管理する。
 - **理由**:
   ファイルサイズが軽量であり、シミュレーション評価に必要なアセットをバージョン管理下に置くことで CI での再現性を高めるため。
+
+## ADR-006: シミュレーション基盤に ROS 2 Humble + Gazebo Fortress を採用
+- **日付**: 2026-12-22
+- **ステータス**: 承認済み
+- **決定内容**:
+  CI・シミュレーション環境のベースとして Ubuntu 22.04 上の ROS 2 Humble + Gazebo Fortress（Ignition Gazebo 6）を採用する。Docker イメージは `osrf/ros:humble-ros-base` をベースに `ros-humble-ros-gz-sim`・`ros-humble-ros-gz-bridge` と `pytest` / `pytest-bdd` のみを `--no-install-recommends` で導入する軽量ヘッドレス構成とする。
+- **理由**:
+  ローカル開発環境（WSL / Ubuntu 22.04 / ROS 2 Humble / Gazebo Fortress 6.18.0）とバージョンを統一し、環境差異によるトラブルを防ぐため。また `ros-base` ベース＋最小パッケージ構成とすることで GitHub Actions ランナーのディスク容量圧迫を防ぐため。
+
+## ADR-007: GHCR + GitHub Actions 2ワークフロー構成によるヘッドレス Gazebo CI
+- **日付**: 2026-12-22
+- **ステータス**: 承認済み
+- **決定内容**:
+  Docker イメージのビルドはローカル PC ではなく GitHub Actions（`.github/workflows/build-sim-image.yml`）で行い、`packages: write` 権限で GHCR（`ghcr.io/<owner>/<repo>/sim:latest`）へ保存する。評価ワークフロー（`.github/workflows/sim-ci.yml`）は PR・`main` プッシュ・手動実行で起動し、`GITHUB_TOKEN` で認証して GHCR イメージ上で `pytest -v` を実行する（`timeout-minutes: 15` を設定）。
+- **理由**:
+  毎回の PR ごとに重い Gazebo 環境をビルドするコストを避けつつ、Public リポジトリの上限内で高速かつ再現性の高い自動評価を回すため。
