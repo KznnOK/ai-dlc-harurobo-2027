@@ -45,6 +45,10 @@ from sim.worlds.field_map import (  # noqa: E402
     WOOD_HEIGHT_M,
     WOOD_WIDTH_M,
 )
+from sim.worlds.objects_spec import (  # noqa: E402
+    ObjectPlacement,
+    build_initial_placements,
+)
 
 WOOD_RGBA = "0.62 0.43 0.25 1"
 FLOOR_RGBA = "0.14 0.52 0.20 1"
@@ -245,11 +249,76 @@ def _render_box_xml(box: BoxSpec, indent: str = "        ") -> str:
     return "\n".join(lines)
 
 
+def _render_object_model_xml(obj: ObjectPlacement, indent: str = "    ") -> str:
+    """Render a dynamic competition object `<model>` element in SDF 1.8."""
+    spec = obj.spec
+    inertia = spec.inertia
+    if spec.shape == "box":
+        geom_xml = (
+            f"{indent}        <box>\n"
+            f"{indent}          <size>{spec.width_m:.4f} {spec.width_m:.4f} {spec.height_m:.4f}</size>\n"
+            f"{indent}        </box>"
+        )
+    else:
+        geom_xml = (
+            f"{indent}        <cylinder>\n"
+            f"{indent}          <radius>{spec.radius_m:.4f}</radius>\n"
+            f"{indent}          <length>{spec.height_m:.4f}</length>\n"
+            f"{indent}        </cylinder>"
+        )
+
+    return f"""{indent}<model name="{obj.name}">
+{indent}  <static>false</static>
+{indent}  <pose>{obj.x:.4f} {obj.y:.4f} {obj.z:.4f} 0 0 {obj.yaw:.4f}</pose>
+{indent}  <link name="{obj.name}_link">
+{indent}    <inertial>
+{indent}      <mass>{spec.mass_kg:.4f}</mass>
+{indent}      <inertia>
+{indent}        <ixx>{inertia.ixx:.8f}</ixx>
+{indent}        <ixy>0.0</ixy>
+{indent}        <ixz>0.0</ixz>
+{indent}        <iyy>{inertia.iyy:.8f}</iyy>
+{indent}        <iyz>0.0</iyz>
+{indent}        <izz>{inertia.izz:.8f}</izz>
+{indent}      </inertia>
+{indent}    </inertial>
+{indent}    <collision name="{obj.name}_collision">
+{indent}      <geometry>
+{geom_xml}
+{indent}      </geometry>
+{indent}      <surface>
+{indent}        <friction>
+{indent}          <ode>
+{indent}            <mu>{spec.mu:.3f}</mu>
+{indent}            <mu2>{spec.mu2:.3f}</mu2>
+{indent}          </ode>
+{indent}        </friction>
+{indent}        <bounce>
+{indent}          <restitution_coefficient>{spec.restitution:.3f}</restitution_coefficient>
+{indent}          <threshold>0.1</threshold>
+{indent}        </bounce>
+{indent}      </surface>
+{indent}    </collision>
+{indent}    <visual name="{obj.name}_visual">
+{indent}      <geometry>
+{geom_xml}
+{indent}      </geometry>
+{indent}      <material>
+{indent}        <ambient>{obj.rgba}</ambient>
+{indent}        <diffuse>{obj.rgba}</diffuse>
+{indent}        <specular>0.15 0.15 0.15 1</specular>
+{indent}      </material>
+{indent}    </visual>
+{indent}  </link>
+{indent}</model>"""
+
+
 def generate_world_sdf(
     *,
     include_robot: bool,
     max_step_size: float,
     real_time_factor: float,
+    include_objects: bool = False,
 ) -> str:
     """Render complete SDF 1.8 XML for the official SAKURA AVENUE field."""
     floor_box = BoxSpec(
@@ -276,6 +345,12 @@ def generate_world_sdf(
       <name>harurobo</name>
       <pose>{sx:.4f} {sy:.4f} 0.0020 0 0 0</pose>
     </include>"""
+
+    objects_block = ""
+    if include_objects:
+        placements = build_initial_placements(include_blue_court=True)
+        rendered = "\n".join(_render_object_model_xml(obj) for obj in placements)
+        objects_block = f"\n    <!-- 競技オブジェクト（赤・青コート線対称配置、計 {len(placements)} 個） -->\n{rendered}"
 
     profile_name = f"{int(round(max_step_size * 1000))}ms"
     return f"""<?xml version="1.0" ?>
@@ -319,7 +394,7 @@ def generate_world_sdf(
       <link name="field_link">
 {elements_xml}
       </link>
-    </model>{robot_block}
+    </model>{robot_block}{objects_block}
   </world>
 </sdf>
 """
@@ -343,6 +418,12 @@ def main() -> int:
         ),
         worlds_dir / "field_with_robot.sdf": generate_world_sdf(
             include_robot=True,
+            max_step_size=0.002,
+            real_time_factor=1.0,
+        ),
+        worlds_dir / "field_with_objects.sdf": generate_world_sdf(
+            include_robot=True,
+            include_objects=True,
             max_step_size=0.002,
             real_time_factor=1.0,
         ),
