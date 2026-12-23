@@ -1,23 +1,30 @@
-# プロジェクト状態（State）
+# プロジェクト状態（最新スナップショット）
 
 - **最終更新日**: 2026-12-22
-- **現在のフェーズ**: ROS 2 制御＋4輪オムニURDF連携フェーズ完了 → 競技オブジェクト・得点タスク評価へ移行
+- **フェーズ**: フィールド・ロボット・ROS 2 制御の基盤完了（PR #8 時点）→ 競技オブジェクト・得点評価へ
 
-## 完了済み
-- リポジトリの初期土台を作成（`AGENTS.md`, `.gitignore`, `docs/`, `features/`, `sim/`, `docker/`）
-- ROS 2 Humble + Gazebo Fortress 軽量ヘッドレス `docker/Dockerfile`（`ros-humble-xacro`・`colcon` 追加済み）と GitHub Actions（`build-sim-image.yml` / `sim-ci.yml`）を構築・GHCR 連携確認
-- 関西春ロボコン 2027「SAKURA AVENUE」ver.1.0.0 のルール要点を自分の言葉で `docs/rules.md` に整理
-- 暫定 `field.stl`（スタートゾーン内寸・木枠高さに誤差あり）を廃止し、公式図面（図4）完全準拠のパラメトリック SDF フィールド（7000×7000 mm・スタートゾーン 700×700 mm・木枠 38×89 mm・白線 50 mm）を `sim/worlds/field_map.py` + `generate_field_sdf.py` で構築
-- 車輪径 125 mm・4 輪 45° X 配置オムニロボットの URDF/Xacro（`sim/robot/harurobo.urdf.xacro`）および SDF（`sim/robot/harurobo/model.sdf`）を作成
-- ROS 2 パッケージ `src/harurobo_control/`（4 輪オムニ逆/順運動学・安全クランプ付きウェイポイント制御器・`area2_navigator` ノード）を実装し、`ros_gz_bridge` 経由の自律エリア 2 進入 BDD テスト（`features/ros2_area2_drive.feature`）を構築
+## 現行資産
+- **フィールド**: 公式図面準拠のパラメトリック SDF（`sim/worlds/field_map.py` → `generate_field_sdf.py` → `field.sdf` / `field_with_robot.sdf`）
+  - 7000×7000 mm、スタート 700×700 mm、木枠 38×89 mm、白線 50 mm
+  - 外周・中央共通ゾーン・エリア1/2仕切り・スラローム・雑草ゾーン仕切りを再現
+- **ロボット**: 4輪45° X配置オムニ、車輪径125 mm、500×500 mm、10 kg
+  - `sim/robot/harurobo.urdf.xacro` と `sim/robot/harurobo/model.sdf`
+- **ROS 2**: `src/harurobo_control/`（オムニ運動学、ウェイポイント制御、`area2_navigator`）
+  - `ros_gz_bridge` 経由でエリア2進入を自律走行
+- **テスト**: `tests/`（軽量 pytest、26件）／`features/`（Gazebo BDD、CIのみ）
+- **CI**: `build-sim-image.yml`（GHCR イメージ）/ `sim-ci.yml`（colcon build + pytest）
+- **ドキュメント**: `docs/rules.md`（ルール要約）、`.agent/skills/`（pr-ci-loop / sync-docs / sim-ros2-dev）
+
+## 運用メモ
+- 重い Gazebo 評価は GitHub Actions の Docker のみ。Antigravity では実行しない
+- 寸法変更は `field_map.py` を編集し SDF を再生成する
+- 外部原本（公式 PDF）はリポジトリに置かない
+- 最新の完了 PR: #8（スラローム・仕切り木枠の復元）
 
 ## 次のタスク
-1. フィールド上オブジェクト（サイコロ 150 mm 角、桜ボトル 150 g、雑草ボトル 150 g、除草剤ボトル 150 g）の簡易 SDF を追加する
-2. サイコロ操作（+20 点・同時把持上限更新）や桜ボトル回収・共通ゾーン配置（+30 点/本・五分咲き・満開）の機構モデルと BDD 評価へ拡張する
-3. 実機ハードウェア（マイコン通信・エンコーダ／IMU・非常停止インタロック）とのインタフェース設計を進める
+1. フィールド上オブジェクト（サイコロ150 mm角、桜・雑草・除草剤ボトル各150 g）の簡易 SDF 追加
+2. サイコロ操作・桜ボトル回収・共通ゾーン配置の機構モデルと得点評価（通常 pytest 中心）
+3. 実機 I/F 設計（マイコン通信、エンコーダ/IMU、非常停止インタロック）
 
-## 進行中の作業
-- なし
-
-## ブロッカー・懸案事項
+## ブロッカー（なければ「なし」）
 - なし
