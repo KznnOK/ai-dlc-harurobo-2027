@@ -381,12 +381,24 @@ def run_idle_stability_test(
                 return False
         return True
 
-    return _run_with_gazebo_server(
+    result = _run_with_gazebo_server(
         world_path,
         odom_topic=odom_topic,
         body_fn=_body,
         wall_timeout_sec=wall_timeout_sec,
     )
+    from sim.eval.eval_metrics import compute_trajectory_metrics, record_scenario_if_enabled
+
+    record_scenario_if_enabled(
+        "idle_stability",
+        compute_trajectory_metrics(
+            result.poses,
+            timed_out=result.timed_out,
+            fatal_errors=result.fatal_errors,
+            require_area2_entry=False,
+        ),
+    )
+    return result
 
 
 def run_area2_entry_drive_test(
@@ -459,9 +471,21 @@ def run_area2_entry_drive_test(
         stream.wait_next(after_count=stream.count(), deadline=min(deadline, time.monotonic() + 2.0))
         return False
 
-    return _run_with_gazebo_server(
+    result = _run_with_gazebo_server(
         world_path,
         odom_topic=odom_topic,
         body_fn=_body,
         wall_timeout_sec=wall_timeout_sec,
     )
+    from sim.eval.eval_metrics import compute_trajectory_metrics, record_scenario_if_enabled
+
+    record_scenario_if_enabled(
+        "basic_area2_drive",
+        compute_trajectory_metrics(
+            result.poses,
+            timed_out=result.timed_out,
+            fatal_errors=result.fatal_errors,
+            require_area2_entry=True,
+        ),
+    )
+    return result

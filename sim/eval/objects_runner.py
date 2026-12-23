@@ -293,10 +293,22 @@ def evaluate_objects_stability(
         captured = dict(latest_poses)
         reached = sim_time_reached
 
-    return ObjectsStabilityResult(
+    result = ObjectsStabilityResult(
         final_poses=captured,
         sim_time_reached=reached,
         gazebo_output=gazebo_output,
         fatal_errors=fatal_errors,
         timed_out=timed_out,
     )
+    from sim.eval.eval_metrics import compute_objects_stability_metrics, record_scenario_if_enabled
+
+    record_scenario_if_enabled(
+        "objects_stability",
+        compute_objects_stability_metrics(
+            result.final_poses,
+            sim_time_reached=result.sim_time_reached,
+            timed_out=result.timed_out,
+            fatal_errors=result.fatal_errors,
+        ),
+    )
+    return result

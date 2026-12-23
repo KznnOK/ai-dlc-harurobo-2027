@@ -298,7 +298,7 @@ def run_ros2_area2_navigation_test(
 
     wheel_commands = tuple(parse_wheel_vel_echo_output("".join(wheel_echo_chunks)))
     fatal_errors = tuple(find_fatal_log_errors(gazebo_output))
-    return Ros2NavigationResult(
+    result = Ros2NavigationResult(
         poses=poses,
         wheel_commands=wheel_commands,
         gazebo_output=gazebo_output,
@@ -307,3 +307,15 @@ def run_ros2_area2_navigation_test(
         fatal_errors=fatal_errors,
         timed_out=timed_out,
     )
+    from sim.eval.eval_metrics import compute_trajectory_metrics, record_scenario_if_enabled
+
+    record_scenario_if_enabled(
+        "ros2_area2_drive",
+        compute_trajectory_metrics(
+            result.poses,
+            timed_out=result.timed_out,
+            fatal_errors=result.fatal_errors,
+            require_area2_entry=True,
+        ),
+    )
+    return result

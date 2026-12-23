@@ -34,10 +34,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "${GITHUB_WORKSPACE}/artifacts"
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}/sim:latest"
           docker pull "${IMAGE}"
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -w /workspace \
+            -e HARUROBO_EVAL_DIR=/workspace/artifacts \
             "${IMAGE}" \
             bash -c "set -eo pipefail && source /opt/ros/humble/setup.bash && colcon build --base-paths src && source install/setup.bash && pytest -v"
+
+      - name: Generate evaluation summary and SVG plots
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m sim.eval.generate_report \
+            --input artifacts/eval_summary.json \
+            --output-dir artifacts \
+            --step-summary "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload simulation evaluation report artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim-eval-report
+          path: artifacts/
+          retention-days: 14
+          if-no-files-found: warn
