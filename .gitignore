@@ -33,6 +33,7 @@ htmlcov/
 .gz/
 sim/eval/output/
 sim/eval/results/
+artifacts/
 
 # === OS・エディタ固有ファイル ===
 .DS_Store
