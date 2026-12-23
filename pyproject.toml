@@ -3,4 +3,5 @@ pythonpath = [".", "src/harurobo_control"]
 testpaths = ["tests", "features/steps"]
 markers = [
     "gazebo: tests requiring headless Gazebo Fortress (ign gazebo / ign sdf / ros2)",
+    "cad: tests requiring build123d parametric CAD kernel",
 ]
