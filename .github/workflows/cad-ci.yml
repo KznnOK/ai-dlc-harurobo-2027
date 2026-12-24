@@ -1,0 +1,90 @@
+name: Python CAD Geometry & Physics CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cad-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cad-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build123d and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install build123d pytest pyyaml
+
+      - name: Export CAD STL/STEP/Inertial/SVG assets
+        run: |
+          python -m cad.export --output-dir cad/build
+
+      - name: Run CAD 3D geometry, interference, and physics tests
+        run: |
+          pytest tests/test_cad_layout.py -v
+
+      - name: Write CAD summary to GitHub Job Summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import yaml
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          yaml_path = Path("cad/build/inertial_params.yaml")
+          if summary_path and yaml_path.is_file():
+              data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+              s = data["summary"]
+              bb = s["bounding_box_mm"]
+              lt = s["lower_tier_xy_mm"]
+              cog = [v * 1000.0 for v in s["cog_m"]]
+              lines = [
+                  "## Harurobo 2027 Python CAD (`build123d`) Verification Summary",
+                  "",
+                  "| Metric | Value | Limit |",
+                  "| --- | --- | --- |",
+                  f"| Stowed BBox (X × Y × Z) | {bb['size_x']:.1f} × {bb['size_y']:.1f} × {bb['size_z']:.1f} mm | ≤ 700 × 700 × 700 mm (Upper ≤ 660 × 670 × 650 mm) |",
+                  f"| Lower Tier XY (z < 110 mm) | {lt['size_x']:.1f} × {lt['size_y']:.1f} mm | ≤ 480 × 480 mm |",
+                  f"| Total Mass | {s['mass_kg']:.3f} kg | ≤ 20.0 kg |",
+                  f"| Center of Gravity (X, Y, Z) | ({cog[0]:.1f}, {cog[1]:.1f}, {cog[2]:.1f}) mm | Within 4-wheel support polygon |",
+                  f"| Inertia Positive Definite | {s['positive_definite']} | True |",
+                  "",
+                  "Download `robot_stowed.step`, `robot_deployed.step`, and `orthographic_*.svg` from the **cad-artifacts** bundle below.",
+              ]
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload CAD STEP, SVG, STL, and inertial artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cad-artifacts
+          path: |
+            cad/build/robot_stowed.step
+            cad/build/robot_deployed.step
+            cad/build/orthographic_stowed.svg
+            cad/build/orthographic_deployed.svg
+            cad/build/inertial_params.yaml
+            cad/build/inertial_params.xacro
+            cad/build/meshes/
+          retention-days: 14
+          if-no-files-found: warn

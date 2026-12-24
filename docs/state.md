@@ -1,31 +1,28 @@
 # プロジェクト状態（最新スナップショット）
 
 - **最終更新日**: 2026-12-23
-- **フェーズ**: 評価基盤・可視化レポート完了 → 機構モデル・得点タスク評価へ
+- **フェーズ**: Python CAD 2段空間レイアウト・自動検証基盤構築完了 → 機構詳細設計・得点タスク評価へ
 
 ## 現行資産
-- **フィールド**: 公式図面準拠パラメトリック SDF（`sim/worlds/field_map.py` → `generate_field_sdf.py`）
-  - `field.sdf` / `field_with_robot.sdf` / `field_with_objects.sdf` を一元生成
-  - 7000×7000 mm、スタート 700×700 mm、木枠 38×89 mm、白線 50 mm、スラローム・雑草仕切り再現
-- **競技オブジェクト**: `sim/worlds/objects_spec.py` に 4 種（サイコロ・桜/除草剤/雑草ボトル）を一元定義
-  - 赤・青コート線対称配置（計 48 個）、簡易 SDF 生成＋2 秒静止安定性評価（`sim/eval/objects_runner.py`）
-- **ロボット**: 4輪45° X配置オムニ、車輪径125 mm、500×500 mm、10 kg
-  - `sim/robot/harurobo.urdf.xacro` と `sim/robot/harurobo/model.sdf`
-- **ROS 2**: `src/harurobo_control/`（オムニ運動学、ウェイポイント制御、`area2_navigator`）
-  - `ros_gz_bridge` 経由でエリア2進入を自律走行
-- **CI 可視化レポート**: `sim/eval/eval_metrics.py` + `sim/eval/generate_report.py`（標準ライブラリのみ）
-  - `sim-ci.yml` で Job Summary 表と 2D 俯瞰図・時系列 SVG を自動出力・Artifacts 保存（`if: always()`）
-- **テスト**: `tests/`（軽量 pytest 36件＋Gazebo 統合 2件）／`features/`（Gazebo BDD、CIのみ）
-- **ドキュメント**: `docs/rules.md`（ルール要約）、`.agent/skills/`（pr-ci-loop / sync-docs / sim-ros2-dev）
+- **Python CAD (`cad/`)**: `build123d` パラメトリック 3D 設計正本（`cad/spec.py`, `cad/assembly.py`, `cad/export.py`）
+  - 2段空間レイアウト（下段 z<110 mm: 453×453 mm・4輪オムニ＋電装ベイ、上段 z=110〜650 mm: 除草剤カタパルト・左右3連桜ハンド×2・背面サイコロ回転機構）
+  - 初期格納 473×622×629 mm / 展開 ≤1000 mm / 総質量 19.1 kg / 全姿勢 3D Boolean 干渉ゼロ / 重心安定・慣性テンソル正定値を自動検証
+  - STL・STEP・慣性パラメータ（YAML/Xacro）・3面投影図 SVG を `cad/build/` へ出力（`.gitignore` 管理）
+- **ロボット URDF/SDF**: 簡易走行モデル `sim/robot/harurobo.urdf.xacro`・`model.sdf`（維持）＋ CAD 連携モデル `sim/robot/harurobo_cad.urdf.xacro`
+- **フィールド・競技オブジェクト**: `sim/worlds/field_map.py` / `objects_spec.py` → `generate_field_sdf.py` で公式図面準拠 SDF と 4 種計 48 個のオブジェクトを一元生成
+- **ROS 2**: `src/harurobo_control/`（4輪オムニ運動学、ウェイポイント制御、`area2_navigator`）
+- **CI**: `sim-ci.yml`（ヘッドレス Gazebo 評価＋SVG レポート）、`cad-ci.yml`（`build123d` CAD 生成・幾何検証・STEP/SVG Artifacts 保存）
+- **テスト**: `tests/`（軽量＋CAD pytest 57件＋Gazebo 統合 2件）／`features/`（Gazebo BDD、CIのみ）
+- **ドキュメント**: `docs/rules.md`, `docs/decisions.md`, `docs/memory.md`, `.agent/skills/`
 
 ## 運用メモ
 - 重い Gazebo 評価は GitHub Actions の Docker のみ。Antigravity では実行しない
-- 寸法・オブジェクト変更は `field_map.py` / `objects_spec.py` を編集し `generate_field_sdf.py` を再実行
+- 寸法・オブジェクト変更は `field_map.py` / `objects_spec.py` / `cad/spec.py` を編集し生成スクリプトを再実行
 - 外部原本（公式 PDF）はリポジトリに置かない
-- 最新の完了作業: PR #11（Issue #10 競技オブジェクト）、Issue #12（CI サマリー表＋SVG レポート）
+- 最新の完了作業: Issue #14（`build123d` 2段空間レイアウト・3D干渉検証・STL/STEP/Xacro パイプライン）
 
 ## 次のタスク
-1. サイコロ操作・桜ボトル回収・共通ゾーン配置の機構モデルと得点評価（通常 pytest 中心）
+1. サイコロ操作・桜ボトル回収・共通ゾーン配置の得点タスク制御とシミュレーション評価
 2. 競技オブジェクトの暫定寸法・物理パラメータ（`objects_spec.py` 内 `[PROVISIONAL]`）の実測値反映
 3. 実機 I/F 設計（マイコン通信、エンコーダ/IMU、非常停止インタロック）
 

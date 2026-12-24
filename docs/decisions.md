@@ -79,3 +79,14 @@
   3. ROS 2 パッケージ `src/harurobo_control/`（`ament_python`）を作成し、4 輪オムニ逆/順運動学と自律エリア 2 進入ノード（`area2_navigator`）を実装する。`sim-ci.yml` では `colcon build` 後に `ros_gz_bridge` 経由の結合 BDD テストを実行する。
 - **理由**:
   公式寸法との誤差（スタートゾーン 76 mm 狭小・木枠高さ 51 mm 不足等）を根本解消し、DART 衝突安定性と保守性を高めると同時に、実機と同じ ROS 2 `/odom`・`/cmd_vel`・4 輪目標角速度（`/wheel_vel_cmd`）構成をヘッドレス CI で継続検証できるようにするため。
+
+## ADR-010: Python CAD（`build123d`）による 2 段空間レイアウト正本化と軽量 CAD CI 分離
+- **日付**: 2026-12-23
+- **ステータス**: 承認済み
+- **決定内容**:
+  1. 機体の 2 段空間レイアウト（下段 z<110 mm: 足回り・電装ベイ、上段 z=110〜650 mm: 除草剤カタパルト・左右3連桜ハンド×2・背面サイコロ回転機構）を `cad/`（`spec.py`, `assembly.py`, `export.py`）に `build123d` コードとして一元定義し、STL・STEP・慣性パラメータ（YAML/Xacro）・3 面投影図 SVG を自動生成する。
+  2. 既存の `sim/robot/harurobo.urdf.xacro` は維持し、CAD 出力を取り込む `sim/robot/harurobo_cad.urdf.xacro` を分離追加する。生成バイナリ（`cad/build/`）は `.gitignore` 対象とする。
+  3. `docker/Dockerfile` は変更せず、軽量 Python ジョブ `.github/workflows/cad-ci.yml` で 3D Boolean 干渉・サイズ・重量・重心・慣性正定値 `pytest` と STEP/SVG Artifacts 出力を自動実行する。
+- **理由**:
+  重い Gazebo Docker イメージを肥大化させずに 3D 幾何・物理妥当性を全 PR で自動検証でき、リポジトリ肥大化を防ぎつつ人間が Artifacts の STEP・3 面図で設計レビューできるため。
+

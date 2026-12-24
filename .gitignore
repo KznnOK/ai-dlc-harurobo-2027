@@ -35,6 +35,9 @@ sim/eval/output/
 sim/eval/results/
 artifacts/
 
+# === CAD 生成バイナリ・ビルド成果物 ===
+cad/build/
+
 # === OS・エディタ固有ファイル ===
 .DS_Store
 Thumbs.db
