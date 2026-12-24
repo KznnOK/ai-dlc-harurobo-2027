@@ -27,6 +27,7 @@ from cad.assembly import (
 )
 
 # Representative simultaneous deployment pose for human review (STEP + 3-view SVG)
+# Opens slot 1 on left hand and slot 2 on right hand to demonstrate independent release.
 DEPLOYED_OVERVIEW_POSE = spec.RobotPoseConfig(
     name="deployed_overview",
     catapult_angle_deg=45.0,
@@ -34,6 +35,8 @@ DEPLOYED_OVERVIEW_POSE = spec.RobotPoseConfig(
     sakura_left_lift_mm=110.0,
     sakura_right_slide_mm=spec.SAKURA_SLIDE_STROKE_MAX_MM,
     sakura_right_lift_mm=110.0,
+    sakura_left_slots_open=(True, False, False),
+    sakura_right_slots_open=(False, True, False),
     dice_deploy_angle_deg=0.0,
     dice_lift_mm=95.0,
     dice_wrist_roll_deg=45.0,
@@ -45,17 +48,32 @@ def _scale_shape_to_meters(shape: b3d.Shape) -> b3d.Shape:
     return shape.scale(MM_TO_M)
 
 
+def _link_origins_mm(assembly: RobotAssembly) -> dict[str, tuple[float, float, float]]:
+    """Collect the URDF joint origin (mm) for each link from its PartItems."""
+    origins: dict[str, tuple[float, float, float]] = {}
+    for p in assembly.parts:
+        if p.urdf_link not in origins:
+            origins[p.urdf_link] = p.link_origin_mm
+        elif origins[p.urdf_link] != p.link_origin_mm:
+            raise ValueError(
+                f"Inconsistent link_origin_mm for link {p.urdf_link!r}: "
+                f"{origins[p.urdf_link]} vs {p.link_origin_mm}"
+            )
+    return origins
+
+
 def export_stl_meshes(
     assembly: RobotAssembly,
     meshes_dir: Path,
     tolerance: float = 0.001,
     angular_tolerance: float = 0.2,
 ) -> dict[str, Path]:
-    """Export per-link STL meshes in SI meters (for URDF/Xacro/Gazebo)."""
+    """Export per-link STL meshes in SI meters (in each link's local joint frame)."""
     meshes_dir.mkdir(parents=True, exist_ok=True)
     exported: dict[str, Path] = {}
+    origins_mm = _link_origins_mm(assembly)
 
-    # Group non-wheel parts by urdf_link (in robot body frame with origin at floor center)
+    # Group non-wheel parts by urdf_link (translated to link's joint origin)
     link_groups: dict[str, list[b3d.Shape]] = {}
     for p in assembly.parts:
         if p.urdf_link.startswith("wheel_"):
@@ -63,7 +81,13 @@ def export_stl_meshes(
         link_groups.setdefault(p.urdf_link, []).append(p.shape)
 
     for link_name, shapes in sorted(link_groups.items()):
-        compound = b3d.Compound(children=shapes)
+        ox, oy, oz = origins_mm.get(link_name, (0.0, 0.0, 0.0))
+        local_shapes = (
+            [s.move(b3d.Location((-ox, -oy, -oz))) for s in shapes]
+            if (ox != 0.0 or oy != 0.0 or oz != 0.0)
+            else shapes
+        )
+        compound = b3d.Compound(children=local_shapes)
         scaled = _scale_shape_to_meters(compound)
         stl_path = meshes_dir / f"{link_name}.stl"
         b3d.export_stl(
@@ -105,10 +129,19 @@ def export_step_assembly(assembly: RobotAssembly, step_path: Path) -> Path:
     return step_path
 
 
-def _mass_props_to_dict(mp: MassProperties) -> dict[str, object]:
+def _mass_props_to_dict(
+    mp: MassProperties,
+    origin_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> dict[str, object]:
+    local_cog = (
+        mp.cog_m[0] - origin_m[0],
+        mp.cog_m[1] - origin_m[1],
+        mp.cog_m[2] - origin_m[2],
+    )
     return {
         "mass_kg": round(mp.mass_kg, 6),
-        "cog_m": [round(v, 6) for v in mp.cog_m],
+        "origin_m": [round(v, 6) for v in origin_m],
+        "cog_m": [round(v, 6) for v in local_cog],
         "inertia_kg_m2": {
             "ixx": round(mp.ixx, 8),
             "iyy": round(mp.iyy, 8),
@@ -129,6 +162,7 @@ def export_inertial_params(
     output_dir.mkdir(parents=True, exist_ok=True)
     total_mp = compute_mass_properties(assembly.parts)
     link_mps = compute_link_mass_properties(assembly)
+    origins_mm = _link_origins_mm(assembly)
     bbox = assembly.bounding_box()
     lower_bbox = compute_lower_tier_xy_bbox(assembly)
 
@@ -174,7 +208,10 @@ def export_inertial_params(
             },
         },
         "links": {
-            name: _mass_props_to_dict(mp)
+            name: _mass_props_to_dict(
+                mp,
+                tuple(v * MM_TO_M for v in origins_mm.get(name, (0.0, 0.0, 0.0))),
+            )
             for name, mp in sorted(link_mps.items())
         },
     }
@@ -199,13 +236,20 @@ def export_inertial_params(
     for name, mp in sorted(link_mps.items()):
         if name.startswith("wheel_"):
             continue
+        ox_m, oy_m, oz_m = (v * MM_TO_M for v in origins_mm.get(name, (0.0, 0.0, 0.0)))
+        lcx = mp.cog_m[0] - ox_m
+        lcy = mp.cog_m[1] - oy_m
+        lcz = mp.cog_m[2] - oz_m
         prefix = f"cad_{name}"
         xacro_lines.extend(
             [
                 f'  <xacro:property name="{prefix}_mass" value="{mp.mass_kg:.6f}"/>',
-                f'  <xacro:property name="{prefix}_cog_x" value="{mp.cog_m[0]:.6f}"/>',
-                f'  <xacro:property name="{prefix}_cog_y" value="{mp.cog_m[1]:.6f}"/>',
-                f'  <xacro:property name="{prefix}_cog_z" value="{mp.cog_m[2]:.6f}"/>',
+                f'  <xacro:property name="{prefix}_origin_x" value="{ox_m:.6f}"/>',
+                f'  <xacro:property name="{prefix}_origin_y" value="{oy_m:.6f}"/>',
+                f'  <xacro:property name="{prefix}_origin_z" value="{oz_m:.6f}"/>',
+                f'  <xacro:property name="{prefix}_cog_x" value="{lcx:.6f}"/>',
+                f'  <xacro:property name="{prefix}_cog_y" value="{lcy:.6f}"/>',
+                f'  <xacro:property name="{prefix}_cog_z" value="{lcz:.6f}"/>',
                 f'  <xacro:property name="{prefix}_ixx" value="{mp.ixx:.8f}"/>',
                 f'  <xacro:property name="{prefix}_iyy" value="{mp.iyy:.8f}"/>',
                 f'  <xacro:property name="{prefix}_izz" value="{mp.izz:.8f}"/>',

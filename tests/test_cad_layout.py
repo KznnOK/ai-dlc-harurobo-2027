@@ -47,6 +47,20 @@ def all_assemblies():
     return {pose.name: build_robot_assembly(pose) for pose in _all_verification_poses()}
 
 
+ALL_POSE_NAMES = [
+    "stowed",
+    "sakura_deployed",
+    "sakura_release_slot1",
+    "sakura_release_slot2",
+    "sakura_release_slot3",
+    "sakura_release_all",
+    "dice_deployed",
+    "catapult_pickup",
+    "catapult_throw",
+    "deployed_overview",
+]
+
+
 def test_stowed_bounding_box_and_two_tier_spatial_budget(stowed_assembly) -> None:
     from cad import spec
     from cad.assembly import compute_lower_tier_xy_bbox
@@ -72,18 +86,17 @@ def test_stowed_bounding_box_and_two_tier_spatial_budget(stowed_assembly) -> Non
     assert lower_bb.size_y <= spec.LOWER_TIER_LIMIT_XY_MM
 
     # All 3 upper-tier mechanisms must stay strictly at z >= 110 mm when stowed
-    for mech_name in ("catapult", "sakura_hand_left", "sakura_hand_right", "dice_rotator"):
-        part = stowed_assembly.part_by_name(mech_name)
-        mbb = part.shape.bounding_box()
-        assert float(mbb.min.Z) >= spec.UPPER_TIER_Z_MIN_MM, (
-            f"{mech_name} protrudes below z={spec.UPPER_TIER_Z_MIN_MM} mm when stowed (zmin={mbb.min.Z:.2f})"
-        )
+    for group_name in ("catapult", "sakura_hand_left", "sakura_hand_right", "dice_rotator"):
+        group_parts = stowed_assembly.parts_by_group(group_name)
+        assert group_parts, f"Expected non-empty mechanism group: {group_name}"
+        for part in group_parts:
+            mbb = part.shape.bounding_box()
+            assert float(mbb.min.Z) >= spec.UPPER_TIER_Z_MIN_MM, (
+                f"{part.name} protrudes below z={spec.UPPER_TIER_Z_MIN_MM} mm when stowed (zmin={mbb.min.Z:.2f})"
+            )
 
 
-@pytest.mark.parametrize(
-    "pose_name",
-    ["stowed", "sakura_deployed", "dice_deployed", "catapult_pickup", "catapult_throw", "deployed_overview"],
-)
+@pytest.mark.parametrize("pose_name", ALL_POSE_NAMES)
 def test_deployed_poses_within_1000mm_and_above_floor(all_assemblies, pose_name: str) -> None:
     from cad import spec
 
@@ -95,10 +108,7 @@ def test_deployed_poses_within_1000mm_and_above_floor(all_assemblies, pose_name:
     assert bb.zmin >= -0.1, f"{pose_name}: penetrates floor (zmin={bb.zmin:.2f} mm)"
 
 
-@pytest.mark.parametrize(
-    "pose_name",
-    ["stowed", "sakura_deployed", "dice_deployed", "catapult_pickup", "catapult_throw", "deployed_overview"],
-)
+@pytest.mark.parametrize("pose_name", ALL_POSE_NAMES)
 def test_zero_3d_boolean_interference_across_all_poses(all_assemblies, pose_name: str) -> None:
     from cad import spec
     from cad.assembly import check_interferences
@@ -108,10 +118,7 @@ def test_zero_3d_boolean_interference_across_all_poses(all_assemblies, pose_name
     assert not interferences, f"{pose_name}: 3D interferences detected: {interferences}"
 
 
-@pytest.mark.parametrize(
-    "pose_name",
-    ["stowed", "sakura_deployed", "dice_deployed", "catapult_pickup", "catapult_throw", "deployed_overview"],
-)
+@pytest.mark.parametrize("pose_name", ALL_POSE_NAMES)
 def test_mass_limit_and_cog_stability(all_assemblies, pose_name: str) -> None:
     from cad import spec
     from cad.assembly import compute_mass_properties, is_cog_within_support_polygon
@@ -119,13 +126,58 @@ def test_mass_limit_and_cog_stability(all_assemblies, pose_name: str) -> None:
     asm = all_assemblies[pose_name]
     mp = compute_mass_properties(asm.parts)
 
-    assert 5.0 < mp.mass_kg <= spec.MAX_ROBOT_MASS_KG, (
+    assert spec.TARGET_MASS_MIN_KG <= mp.mass_kg <= spec.TARGET_MASS_MAX_KG, (
+        f"{pose_name}: total mass {mp.mass_kg:.3f} kg outside target "
+        f"[{spec.TARGET_MASS_MIN_KG}, {spec.TARGET_MASS_MAX_KG}] kg"
+    )
+    assert mp.mass_kg <= spec.MAX_ROBOT_MASS_KG, (
         f"{pose_name}: total mass {mp.mass_kg:.3f} kg exceeds {spec.MAX_ROBOT_MASS_KG} kg"
     )
     assert is_cog_within_support_polygon(mp.cog_m, margin_mm=spec.COG_STABILITY_MARGIN_MM), (
         f"{pose_name}: CoG {mp.cog_m} outside support polygon margin"
     )
     assert mp.is_positive_definite(), f"{pose_name}: total inertia tensor not positive definite"
+
+
+def test_sakura_independent_slot_release_and_rail_connectivity(all_assemblies) -> None:
+    """Opening one sakura slot lifts only that arm and leaves the other two slots unchanged."""
+    closed_asm = all_assemblies["sakura_deployed"]
+
+    # Verify physical continuity: guide frame -> Z-carriage/telescopic rails -> V-backstop
+    for side, sign in (("left", 1.0), ("right", -1.0)):
+        frame_bb = closed_asm.part_by_name(f"sakura_hand_{side}_frame").shape.bounding_box()
+        carriage_bb = closed_asm.part_by_name(f"sakura_hand_{side}_carriage").shape.bounding_box()
+        backstop_bb = closed_asm.part_by_name(f"sakura_hand_{side}_v_backstop").shape.bounding_box()
+
+        if sign > 0:
+            # Carriage overlaps/connects guide frame (<= 2 mm gap) and reaches V-backstop (<= 2 mm gap)
+            assert float(carriage_bb.min.Y) <= float(frame_bb.max.Y) + 2.0
+            assert float(backstop_bb.min.Y) - float(carriage_bb.max.Y) <= 2.0
+        else:
+            assert float(carriage_bb.max.Y) >= float(frame_bb.min.Y) - 2.0
+            assert float(carriage_bb.min.Y) - float(backstop_bb.max.Y) <= 2.0
+
+    # Verify single-slot release affects only the targeted arm on both sides
+    for open_idx, pose_name in (
+        (0, "sakura_release_slot1"),
+        (1, "sakura_release_slot2"),
+        (2, "sakura_release_slot3"),
+    ):
+        rel_asm = all_assemblies[pose_name]
+        for side in ("left", "right"):
+            for idx in range(3):
+                arm_name = f"sakura_hand_{side}_arm_{idx}"
+                closed_bb = closed_asm.part_by_name(arm_name).shape.bounding_box()
+                rel_bb = rel_asm.part_by_name(arm_name).shape.bounding_box()
+                if idx == open_idx:
+                    # Opened arm flips upward significantly (> 40 mm higher Zmax)
+                    assert float(rel_bb.max.Z) > float(closed_bb.max.Z) + 40.0
+                else:
+                    # Unopened slots remain completely unaffected
+                    assert abs(float(rel_bb.min.Y) - float(closed_bb.min.Y)) < 1e-3
+                    assert abs(float(rel_bb.max.Y) - float(closed_bb.max.Y)) < 1e-3
+                    assert abs(float(rel_bb.min.Z) - float(closed_bb.min.Z)) < 1e-3
+                    assert abs(float(rel_bb.max.Z) - float(closed_bb.max.Z)) < 1e-3
 
 
 def test_all_urdf_link_inertia_tensors_are_positive_definite(stowed_assembly) -> None:
@@ -140,7 +192,15 @@ def test_all_urdf_link_inertia_tensors_are_positive_definite(stowed_assembly) ->
         "wheel_rr_link",
         "catapult_link",
         "sakura_hand_left_link",
+        "sakura_hand_left_carriage_link",
+        "sakura_hand_left_arm_0_link",
+        "sakura_hand_left_arm_1_link",
+        "sakura_hand_left_arm_2_link",
         "sakura_hand_right_link",
+        "sakura_hand_right_carriage_link",
+        "sakura_hand_right_arm_0_link",
+        "sakura_hand_right_arm_1_link",
+        "sakura_hand_right_arm_2_link",
         "dice_rotator_link",
     }
     assert set(link_mps.keys()) == expected_links
@@ -161,7 +221,15 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
         "stl_base_link",
         "stl_catapult_link",
         "stl_sakura_hand_left_link",
+        "stl_sakura_hand_left_carriage_link",
+        "stl_sakura_hand_left_arm_0_link",
+        "stl_sakura_hand_left_arm_1_link",
+        "stl_sakura_hand_left_arm_2_link",
         "stl_sakura_hand_right_link",
+        "stl_sakura_hand_right_carriage_link",
+        "stl_sakura_hand_right_arm_0_link",
+        "stl_sakura_hand_right_arm_1_link",
+        "stl_sakura_hand_right_arm_2_link",
         "stl_dice_rotator_link",
         "stl_wheel_omni",
         "step_stowed",
@@ -178,6 +246,7 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
 
     # Verify YAML summary and link inertia metadata
     yaml_data = yaml.safe_load(outputs["inertial_yaml"].read_text(encoding="utf-8"))
+    assert spec.TARGET_MASS_MIN_KG <= yaml_data["summary"]["mass_kg"] <= spec.TARGET_MASS_MAX_KG
     assert yaml_data["summary"]["mass_kg"] <= spec.MAX_ROBOT_MASS_KG
     assert yaml_data["summary"]["positive_definite"] is True
     for link_name, link_info in yaml_data["links"].items():
@@ -193,8 +262,16 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
     xacro_text = CAD_XACRO_PATH.read_text(encoding="utf-8")
     xacro_root = ET.fromstring(xacro_text)
 
+    # Verify 6 independent sakura arm macro instantiations and 2 carriage connecting joints
+    xacro_ns = "{http://www.ros.org/wiki/xacro}"
+    arm_calls = xacro_root.findall(f".//{xacro_ns}cad_sakura_arm")
+    assert len(arm_calls) == 6, f"Expected 6 independent sakura arm joints, found {len(arm_calls)}"
+    joint_names = {el.attrib.get("name") for el in xacro_root.findall(".//joint")}
+    assert "sakura_hand_left_carriage_joint" in joint_names
+    assert "sakura_hand_right_carriage_joint" in joint_names
+
     props_root = ET.parse(outputs["inertial_xacro"]).getroot()
-    xacro_ns_prop = ".//{http://www.ros.org/wiki/xacro}property"
+    xacro_ns_prop = f".//{xacro_ns}property"
     defined_props = {el.attrib["name"] for el in props_root.findall(xacro_ns_prop)} | {
         el.attrib["name"] for el in xacro_root.findall(xacro_ns_prop)
     }
