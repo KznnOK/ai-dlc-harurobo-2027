@@ -47,6 +47,17 @@ def all_assemblies():
     return {pose.name: build_robot_assembly(pose) for pose in _all_verification_poses()}
 
 
+ALL_POSE_NAMES = [
+    "stowed",
+    "sakura_deployed",
+    "sakura_partial_release",
+    "dice_deployed",
+    "catapult_pickup",
+    "catapult_throw",
+    "deployed_overview",
+]
+
+
 def test_stowed_bounding_box_and_two_tier_spatial_budget(stowed_assembly) -> None:
     from cad import spec
     from cad.assembly import compute_lower_tier_xy_bbox
@@ -71,19 +82,19 @@ def test_stowed_bounding_box_and_two_tier_spatial_budget(stowed_assembly) -> Non
     assert lower_bb.size_x <= spec.LOWER_TIER_LIMIT_XY_MM
     assert lower_bb.size_y <= spec.LOWER_TIER_LIMIT_XY_MM
 
-    # All 3 upper-tier mechanisms must stay strictly at z >= 110 mm when stowed
-    for mech_name in ("catapult", "sakura_hand_left", "sakura_hand_right", "dice_rotator"):
-        part = stowed_assembly.part_by_name(mech_name)
-        mbb = part.shape.bounding_box()
-        assert float(mbb.min.Z) >= spec.UPPER_TIER_Z_MIN_MM, (
-            f"{mech_name} protrudes below z={spec.UPPER_TIER_Z_MIN_MM} mm when stowed (zmin={mbb.min.Z:.2f})"
-        )
+    # All 3 upper-tier mechanism groups must stay strictly at z >= 110 mm when stowed
+    for group_name in ("catapult", "sakura_hand_left", "sakura_hand_right", "dice_rotator"):
+        group_parts = stowed_assembly.parts_by_group(group_name)
+        assert group_parts, f"Expected parts in mechanism group {group_name!r}"
+        for part in group_parts:
+            mbb = part.shape.bounding_box()
+            assert float(mbb.min.Z) >= spec.UPPER_TIER_Z_MIN_MM, (
+                f"{part.name} protrudes below z={spec.UPPER_TIER_Z_MIN_MM} mm when stowed "
+                f"(zmin={mbb.min.Z:.2f})"
+            )
 
 
-@pytest.mark.parametrize(
-    "pose_name",
-    ["stowed", "sakura_deployed", "dice_deployed", "catapult_pickup", "catapult_throw", "deployed_overview"],
-)
+@pytest.mark.parametrize("pose_name", ALL_POSE_NAMES)
 def test_deployed_poses_within_1000mm_and_above_floor(all_assemblies, pose_name: str) -> None:
     from cad import spec
 
@@ -95,10 +106,7 @@ def test_deployed_poses_within_1000mm_and_above_floor(all_assemblies, pose_name:
     assert bb.zmin >= -0.1, f"{pose_name}: penetrates floor (zmin={bb.zmin:.2f} mm)"
 
 
-@pytest.mark.parametrize(
-    "pose_name",
-    ["stowed", "sakura_deployed", "dice_deployed", "catapult_pickup", "catapult_throw", "deployed_overview"],
-)
+@pytest.mark.parametrize("pose_name", ALL_POSE_NAMES)
 def test_zero_3d_boolean_interference_across_all_poses(all_assemblies, pose_name: str) -> None:
     from cad import spec
     from cad.assembly import check_interferences
@@ -108,10 +116,7 @@ def test_zero_3d_boolean_interference_across_all_poses(all_assemblies, pose_name
     assert not interferences, f"{pose_name}: 3D interferences detected: {interferences}"
 
 
-@pytest.mark.parametrize(
-    "pose_name",
-    ["stowed", "sakura_deployed", "dice_deployed", "catapult_pickup", "catapult_throw", "deployed_overview"],
-)
+@pytest.mark.parametrize("pose_name", ALL_POSE_NAMES)
 def test_mass_limit_and_cog_stability(all_assemblies, pose_name: str) -> None:
     from cad import spec
     from cad.assembly import compute_mass_properties, is_cog_within_support_polygon
@@ -119,9 +124,11 @@ def test_mass_limit_and_cog_stability(all_assemblies, pose_name: str) -> None:
     asm = all_assemblies[pose_name]
     mp = compute_mass_properties(asm.parts)
 
-    assert 5.0 < mp.mass_kg <= spec.MAX_ROBOT_MASS_KG, (
-        f"{pose_name}: total mass {mp.mass_kg:.3f} kg exceeds {spec.MAX_ROBOT_MASS_KG} kg"
+    assert spec.TARGET_ROBOT_MASS_MIN_KG <= mp.mass_kg <= spec.TARGET_ROBOT_MASS_MAX_KG, (
+        f"{pose_name}: total mass {mp.mass_kg:.3f} kg outside target "
+        f"[{spec.TARGET_ROBOT_MASS_MIN_KG}, {spec.TARGET_ROBOT_MASS_MAX_KG}] kg"
     )
+    assert mp.mass_kg <= spec.MAX_ROBOT_MASS_KG
     assert is_cog_within_support_polygon(mp.cog_m, margin_mm=spec.COG_STABILITY_MARGIN_MM), (
         f"{pose_name}: CoG {mp.cog_m} outside support polygon margin"
     )
@@ -139,14 +146,128 @@ def test_all_urdf_link_inertia_tensors_are_positive_definite(stowed_assembly) ->
         "wheel_rl_link",
         "wheel_rr_link",
         "catapult_link",
-        "sakura_hand_left_link",
-        "sakura_hand_right_link",
+        "sakura_tower_left_link",
+        "sakura_lift_left_link",
+        "sakura_carriage_left_link",
+        "sakura_fork_left_0_link",
+        "sakura_fork_left_1_link",
+        "sakura_fork_left_2_link",
+        "sakura_tower_right_link",
+        "sakura_lift_right_link",
+        "sakura_carriage_right_link",
+        "sakura_fork_right_0_link",
+        "sakura_fork_right_1_link",
+        "sakura_fork_right_2_link",
         "dice_rotator_link",
     }
     assert set(link_mps.keys()) == expected_links
     for link_name, mp in link_mps.items():
         assert mp.mass_kg > 0.0, f"{link_name}: non-positive mass"
         assert mp.is_positive_definite(), f"{link_name}: inertia tensor is not positive definite"
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("slide_mm,lift_mm", [(0.0, 0.0), (150.0, 130.0)])
+@pytest.mark.parametrize("retract_ratio", [0.0, 0.25, 0.5, 0.75, 1.0])
+def test_sakura_bottle_zero_penetration_across_hold_intermediate_and_release(
+    side: str,
+    slide_mm: float,
+    lift_mm: float,
+    retract_ratio: float,
+) -> None:
+    """3-tier sakura bottles must have < 1 mm^3 Boolean intersection at hold, mid, and release."""
+    from cad import spec
+    from cad.assembly import (
+        build_robot_assembly,
+        build_sakura_bottle_solid,
+        compute_shape_intersection_volume_mm3,
+        sakura_slot_bottle_pose,
+    )
+
+    ratios = (retract_ratio, retract_ratio, retract_ratio)
+    pose = spec.RobotPoseConfig(
+        name=f"bottle_check_{side}_{slide_mm:.0f}_{retract_ratio:.2f}",
+        sakura_left_slide_mm=slide_mm if side == "left" else 0.0,
+        sakura_left_lift_mm=lift_mm if side == "left" else 0.0,
+        sakura_right_slide_mm=slide_mm if side == "right" else 0.0,
+        sakura_right_lift_mm=lift_mm if side == "right" else 0.0,
+        sakura_left_fork_retracted=ratios if side == "left" else (False, False, False),
+        sakura_right_fork_retracted=ratios if side == "right" else (False, False, False),
+    )
+    asm = build_robot_assembly(pose)
+    hand_parts = asm.parts_by_group(f"sakura_hand_{side}")
+
+    for slot_idx in range(spec.SAKURA_SLOT_COUNT):
+        cx, cy, z_bot = sakura_slot_bottle_pose(side, slot_idx, slide_mm, lift_mm)
+        bottle = build_sakura_bottle_solid(cx, cy, z_bot)
+        for part in hand_parts:
+            vol = compute_shape_intersection_volume_mm3(part.shape, bottle)
+            assert vol < spec.INTERFERENCE_TOLERANCE_MM3, (
+                f"{side} slot {slot_idx} ratio={retract_ratio}: {part.name} penetrates bottle "
+                f"by {vol:.3f} mm^3"
+            )
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_sakura_neck_hook_geometry_and_individual_release(side: str) -> None:
+    """Verify U-fork supports cap when held, clears cap when retracted, and releases 1 slot at a time."""
+    from cad import spec
+    from cad.assembly import (
+        build_robot_assembly,
+        build_sakura_bottle_solid,
+        compute_sakura_fork_cap_xy_overlap_mm2,
+        compute_shape_intersection_volume_mm3,
+        sakura_slot_bottle_pose,
+    )
+
+    slide_mm = spec.SAKURA_SLIDE_STROKE_MAX_MM
+    lift_mm = spec.SAKURA_Z_STROKE_MAX_MM
+
+    # Test releasing each individual slot (0, 1, 2) while the other 2 slots remain held
+    for released_slot in range(spec.SAKURA_SLOT_COUNT):
+        flags = tuple(i == released_slot for i in range(spec.SAKURA_SLOT_COUNT))
+        pose = spec.RobotPoseConfig(
+            name=f"release_{side}_{released_slot}",
+            sakura_left_slide_mm=slide_mm if side == "left" else 0.0,
+            sakura_left_lift_mm=lift_mm if side == "left" else 0.0,
+            sakura_right_slide_mm=slide_mm if side == "right" else 0.0,
+            sakura_right_lift_mm=lift_mm if side == "right" else 0.0,
+            sakura_left_fork_retracted=flags if side == "left" else (False, False, False),
+            sakura_right_fork_retracted=flags if side == "right" else (False, False, False),
+        )
+        asm = build_robot_assembly(pose)
+        hand_parts = asm.parts_by_group(f"sakura_hand_{side}")
+
+        for slot_idx in range(spec.SAKURA_SLOT_COUNT):
+            cx, cy, z_bot = sakura_slot_bottle_pose(side, slot_idx, slide_mm, lift_mm)
+            fork = asm.part_by_name(f"sakura_fork_{side}_{slot_idx}")
+            fbb = fork.shape.bounding_box()
+            body_top_z = z_bot + spec.SAKURA_BOTTLE_BODY_HEIGHT_MM
+            cap_bot_z = body_top_z + spec.SAKURA_BOTTLE_NECK_HEIGHT_MM
+
+            # Fork sits strictly in the neck band between body top and cap bottom
+            assert float(fbb.min.Z) > body_top_z
+            assert float(fbb.max.Z) <= cap_bot_z
+
+            overlap_mm2 = compute_sakura_fork_cap_xy_overlap_mm2(fork.shape, cx, cy)
+            if slot_idx == released_slot:
+                # Retracted fork has zero XY overlap with the cap -> free vertical drop
+                assert overlap_mm2 == 0.0, (
+                    f"{side} slot {slot_idx}: retracted fork still overlaps cap by {overlap_mm2:.2f} mm^2"
+                )
+                # Straight-down drop check (sampled Z drops) has zero penetration with the entire hand
+                for drop_dz in (0.0, 20.0, 60.0):
+                    dropped_bottle = build_sakura_bottle_solid(cx, cy, z_bot - drop_dz)
+                    for part in hand_parts:
+                        vol = compute_shape_intersection_volume_mm3(part.shape, dropped_bottle)
+                        assert vol < spec.INTERFERENCE_TOLERANCE_MM3, (
+                            f"{side} slot {slot_idx} drop dz={drop_dz}: hits {part.name} ({vol:.2f} mm^3)"
+                        )
+            else:
+                # Non-released slots maintain full cap hook support (> 20 mm^2 projected overlap)
+                assert overlap_mm2 > 20.0, (
+                    f"{side} slot {slot_idx}: held fork cap overlap too small ({overlap_mm2:.2f} mm^2)"
+                )
 
 
 def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
@@ -160,8 +281,18 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
     required_keys = [
         "stl_base_link",
         "stl_catapult_link",
-        "stl_sakura_hand_left_link",
-        "stl_sakura_hand_right_link",
+        "stl_sakura_tower_left_link",
+        "stl_sakura_lift_left_link",
+        "stl_sakura_carriage_left_link",
+        "stl_sakura_fork_left_0_link",
+        "stl_sakura_fork_left_1_link",
+        "stl_sakura_fork_left_2_link",
+        "stl_sakura_tower_right_link",
+        "stl_sakura_lift_right_link",
+        "stl_sakura_carriage_right_link",
+        "stl_sakura_fork_right_0_link",
+        "stl_sakura_fork_right_1_link",
+        "stl_sakura_fork_right_2_link",
         "stl_dice_rotator_link",
         "stl_wheel_omni",
         "step_stowed",
@@ -178,7 +309,7 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
 
     # Verify YAML summary and link inertia metadata
     yaml_data = yaml.safe_load(outputs["inertial_yaml"].read_text(encoding="utf-8"))
-    assert yaml_data["summary"]["mass_kg"] <= spec.MAX_ROBOT_MASS_KG
+    assert spec.TARGET_ROBOT_MASS_MIN_KG <= yaml_data["summary"]["mass_kg"] <= spec.TARGET_ROBOT_MASS_MAX_KG
     assert yaml_data["summary"]["positive_definite"] is True
     for link_name, link_info in yaml_data["links"].items():
         assert link_info["positive_definite"] is True, f"YAML link {link_name} not positive definite"
@@ -188,10 +319,27 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
         svg_root = ET.parse(outputs[svg_key]).getroot()
         assert svg_root.tag.endswith("svg")
 
-    # Verify harurobo_cad.urdf.xacro parses cleanly and matches exported Xacro properties & STL names
+    # Verify harurobo_cad.urdf.xacro parses cleanly and matches exported Xacro properties & joints
     assert CAD_XACRO_PATH.is_file()
     xacro_text = CAD_XACRO_PATH.read_text(encoding="utf-8")
     xacro_root = ET.fromstring(xacro_text)
+
+    joints_by_name = {j.attrib["name"]: j for j in xacro_root.findall("joint")}
+    expected_prismatic_joints = {
+        "sakura_lift_left_joint",
+        "sakura_slide_left_joint",
+        "sakura_fork_left_0_joint",
+        "sakura_fork_left_1_joint",
+        "sakura_fork_left_2_joint",
+        "sakura_lift_right_joint",
+        "sakura_slide_right_joint",
+        "sakura_fork_right_0_joint",
+        "sakura_fork_right_1_joint",
+        "sakura_fork_right_2_joint",
+    }
+    for jname in expected_prismatic_joints:
+        assert jname in joints_by_name, f"Missing joint in harurobo_cad.urdf.xacro: {jname}"
+        assert joints_by_name[jname].attrib.get("type") == "prismatic"
 
     props_root = ET.parse(outputs["inertial_xacro"]).getroot()
     xacro_ns_prop = ".//{http://www.ros.org/wiki/xacro}property"

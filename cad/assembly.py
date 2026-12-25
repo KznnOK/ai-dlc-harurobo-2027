@@ -255,7 +255,7 @@ def _build_lower_frame() -> PartItem:
         group="chassis",
         urdf_link="base_link",
         shape=frame,
-        density_kg_m3=spec.DENSITY_ALUMINUM_6063_KG_M3,
+        density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
         rgba=(0.30, 0.34, 0.38, 1.0),
     )
 
@@ -374,22 +374,22 @@ def _build_upper_frame() -> PartItem:
         group="chassis",
         urdf_link="base_link",
         shape=upper,
-        density_kg_m3=spec.DENSITY_ALUMINUM_6063_KG_M3,
+        density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
         rgba=(0.45, 0.49, 0.54, 1.0),
     )
 
 
-def _build_catapult(pose: spec.RobotPoseConfig) -> PartItem:
+def _build_catapult(pose: spec.RobotPoseConfig) -> list[PartItem]:
     """Build +X front-center herbicide bottle throwing catapult.
 
-    Includes deck mount base, pivot shaft, ~430 mm throwing arm, side-entry
-    C-shaped bottle holder (for Ø66 mm PET bottle), and bottom support pad.
+    Splits hollow aluminum structure (mount + arm) and 3D-printed resin
+    side-entry C-holder (both mapped to `catapult_link`).
     """
     px = spec.CATAPULT_PIVOT_X_MM
     py = spec.CATAPULT_PIVOT_Y_MM
     pz = spec.CATAPULT_PIVOT_Z_MM
 
-    # Fixed mount base on upper deck (x = 55..165, y = -60..60, z = 144..188)
+    # Fixed mount base on upper deck (x = 55..165, y = -60..60, z = 138..198)
     base_plate = _box_from_bounds(
         px - spec.CATAPULT_MOUNT_WIDTH_X_MM / 2.0,
         px + spec.CATAPULT_MOUNT_WIDTH_X_MM / 2.0,
@@ -398,12 +398,16 @@ def _build_catapult(pose: spec.RobotPoseConfig) -> PartItem:
         spec.CATAPULT_MOUNT_BASE_Z_MM,
         spec.CATAPULT_MOUNT_BASE_Z_MM + 12.0,
     )
-    # Left & right pivot cheek brackets (clear of arm width 28 mm -> y = +/- 32..48)
-    cheek_l = _box_from_bounds(px - 28.0, px + 28.0, 26.0, 44.0, spec.CATAPULT_MOUNT_BASE_Z_MM + 12.0, pz + 18.0)
-    cheek_r = _box_from_bounds(px - 28.0, px + 28.0, -44.0, -26.0, spec.CATAPULT_MOUNT_BASE_Z_MM + 12.0, pz + 18.0)
+    # Left & right pivot cheek brackets (clear of arm width 28 mm -> y = +/- 26..44)
+    cheek_l = _box_from_bounds(
+        px - 28.0, px + 28.0, 26.0, 44.0, spec.CATAPULT_MOUNT_BASE_Z_MM + 12.0, pz + 18.0
+    )
+    cheek_r = _box_from_bounds(
+        px - 28.0, px + 28.0, -44.0, -26.0, spec.CATAPULT_MOUNT_BASE_Z_MM + 12.0, pz + 18.0
+    )
     mount = _fuse_all([base_plate, cheek_l, cheek_r])
 
-    # Rotating arm + C-holder built in local frame where arm points along +X from origin
+    # Rotating aluminum arm built in local frame where arm points along +X from origin
     arm_len = spec.CATAPULT_ARM_LENGTH_MM
     arm_bar = _box_from_bounds(
         -12.0,
@@ -414,7 +418,7 @@ def _build_catapult(pose: spec.RobotPoseConfig) -> PartItem:
         spec.CATAPULT_ARM_DEPTH_MM / 2.0,
     )
 
-    # Side-entry C-holder at arm tip (bottle axis perpendicular to arm, open on +Y side)
+    # 3D-printed side-entry C-holder at arm tip (bottle axis perpendicular to arm, open on +Y side)
     r_in = spec.CATAPULT_HOLDER_INNER_RADIUS_MM
     r_out = spec.CATAPULT_HOLDER_OUTER_RADIUS_MM
     h_cyl = spec.CATAPULT_HOLDER_HEIGHT_MM
@@ -428,110 +432,274 @@ def _build_catapult(pose: spec.RobotPoseConfig) -> PartItem:
     c_ring = outer_cyl.cut(inner_cyl).cut(slot)
 
     # Bottom support plate on the -X face of the C-holder
-    bottom_cap = b3d.Cylinder(
-        radius=r_out, height=spec.CATAPULT_HOLDER_BOTTOM_THICKNESS_MM
-    ).rotate(b3d.Axis.Y, 90.0).move(
-        b3d.Location((-h_cyl / 2.0 - spec.CATAPULT_HOLDER_BOTTOM_THICKNESS_MM / 2.0, 0.0, 0.0))
+    bottom_cap = (
+        b3d.Cylinder(radius=r_out, height=spec.CATAPULT_HOLDER_BOTTOM_THICKNESS_MM)
+        .rotate(b3d.Axis.Y, 90.0)
+        .move(
+            b3d.Location(
+                (-h_cyl / 2.0 - spec.CATAPULT_HOLDER_BOTTOM_THICKNESS_MM / 2.0, 0.0, 0.0)
+            )
+        )
     )
-    c_holder = c_ring.fuse(bottom_cap).move(b3d.Location((holder_cx, 0.0, holder_cz)))
+    # Trim holder against arm_bar so the two separate material solids mate cleanly with 0 mm^3 overlap
+    c_holder_local = c_ring.fuse(bottom_cap).move(b3d.Location((holder_cx, 0.0, holder_cz))).cut(
+        arm_bar
+    )
 
-    arm_assembly = arm_bar.fuse(c_holder)
-    # Rotate arm in X-Z plane by -catapult_angle_deg about Y axis:
+    # Rotate arm & holder in X-Z plane by -catapult_angle_deg about Y axis:
     # +90 deg elevation => +X rotates to +Z (right-hand rule around +Y sends +X to -Z)
-    arm_world = arm_assembly.rotate(b3d.Axis.Y, -pose.catapult_angle_deg).move(
+    arm_world = arm_bar.rotate(b3d.Axis.Y, -pose.catapult_angle_deg).move(
+        b3d.Location((px, py, pz))
+    )
+    holder_world = c_holder_local.rotate(b3d.Axis.Y, -pose.catapult_angle_deg).move(
         b3d.Location((px, py, pz))
     )
 
-    # Combine mount and arm as a single Compound (mount + moving arm share one mechanism group)
-    catapult_compound = b3d.Compound(children=[mount, arm_world])
-    return PartItem(
-        name="catapult",
-        group="catapult",
-        urdf_link="catapult_link",
-        shape=catapult_compound,
-        density_kg_m3=spec.DENSITY_ALUMINUM_6063_KG_M3,
-        rgba=(0.92, 0.45, 0.12, 1.0),
-    )
+    structure = b3d.Compound(children=[mount, arm_world])
+    return [
+        PartItem(
+            name="catapult_structure",
+            group="catapult",
+            urdf_link="catapult_link",
+            shape=structure,
+            density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
+            rgba=(0.86, 0.42, 0.12, 1.0),
+        ),
+        PartItem(
+            name="catapult_holder",
+            group="catapult",
+            urdf_link="catapult_link",
+            shape=holder_world,
+            density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+            rgba=(0.98, 0.56, 0.18, 1.0),
+        ),
+    ]
 
 
-def _build_sakura_hand(side: str, slide_mm: float, lift_mm: float) -> PartItem:
-    """Build one 3-bottle sakura hand unit on +Y ('left') or -Y ('right')."""
+def _y_bounds(sign: float, y0: float, y1: float) -> tuple[float, float]:
+    """Return ordered (ymin, ymax) after applying +1 (left) or -1 (right) mirror sign."""
+    a, b = sign * y0, sign * y1
+    return (a, b) if a <= b else (b, a)
+
+
+def _fork_retract_ratio(value: bool | float) -> float:
+    """Normalize a fork retraction flag/ratio into [0.0, 1.0]."""
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    ratio = float(value)
+    if not (0.0 <= ratio <= 1.0):
+        raise ValueError(f"Fork retract ratio must be in [0.0, 1.0], got {ratio}")
+    return ratio
+
+
+def sakura_slot_bottle_pose(
+    side: str,
+    slot_idx: int,
+    slide_mm: float = 0.0,
+    lift_mm: float = 0.0,
+) -> tuple[float, float, float]:
+    """Return nominal (cx_mm, cy_mm, z_bottom_mm) for a 3-tier sakura bottle in a hand slot."""
     if side not in ("left", "right"):
         raise ValueError(f"side must be 'left' or 'right', got {side!r}")
+    if slot_idx not in (0, 1, 2):
+        raise ValueError(f"slot_idx must be 0, 1, or 2, got {slot_idx!r}")
     sign = 1.0 if side == "left" else -1.0
+    cx = (slot_idx - 1) * spec.SAKURA_SLOT_PITCH_X_MM
+    y_house_out = (
+        spec.SAKURA_RAIL_Y_INNER_MM
+        + spec.SAKURA_RAIL_DEPTH_Y_MM
+        + spec.SAKURA_LIFT_CARRIAGE_DEPTH_Y_MM
+        + spec.SAKURA_SLIDE_RAIL_MIN_Y_MM
+        + spec.SAKURA_HOUSING_DEPTH_Y_MM
+        + slide_mm
+    )
+    cy = sign * (y_house_out + spec.SAKURA_BOTTLE_OFFSET_Y_FROM_HOUSING_MM)
+    z_fork_mid = spec.SAKURA_STOWED_FORK_Z_MM - lift_mm
+    z_bottom = z_fork_mid - spec.SAKURA_FORK_NECK_Z_CENTER_MM
+    return (cx, cy, z_bottom)
 
-    # Fixed Z-lift linear guide frame mounted on upper deck (z = 144..364 mm)
-    y_in = spec.SAKURA_RAIL_Y_INNER_MM
-    y_out = y_in + spec.SAKURA_RAIL_DEPTH_Y_MM  # 199 mm
-    half_rx = spec.SAKURA_RAIL_WIDTH_X_MM / 2.0  # 105 mm
-    z_base = spec.SAKURA_BASE_Z_MM
-    z_top = z_base + spec.SAKURA_RAIL_HEIGHT_MM
 
-    # Two vertical guide posts + bottom/top tie bars
-    post_f = _box_from_bounds(half_rx - 18.0, half_rx, min(sign * y_in, sign * y_out), max(sign * y_in, sign * y_out), z_base, z_top)
-    post_r = _box_from_bounds(-half_rx, -half_rx + 18.0, min(sign * y_in, sign * y_out), max(sign * y_in, sign * y_out), z_base, z_top)
-    tie_b = _box_from_bounds(-half_rx, half_rx, min(sign * y_in, sign * y_out), max(sign * y_in, sign * y_out), z_base, z_base + 16.0)
-    tie_t = _box_from_bounds(-half_rx, half_rx, min(sign * y_in, sign * y_out), max(sign * y_in, sign * y_out), z_top - 16.0, z_top)
-    guide_frame = _fuse_all([post_f, post_r, tie_b, tie_t])
+def build_sakura_bottle_solid(cx_mm: float, cy_mm: float, z_bottom_mm: float) -> b3d.Shape:
+    """Build a 3-tier coaxial 500 ml sakura bottle solid (body + neck + cap/flange)."""
+    body_r = spec.SAKURA_BOTTLE_BODY_DIAMETER_MM / 2.0
+    body_h = spec.SAKURA_BOTTLE_BODY_HEIGHT_MM
+    neck_r = spec.SAKURA_BOTTLE_NECK_DIAMETER_MM / 2.0
+    neck_h = spec.SAKURA_BOTTLE_NECK_HEIGHT_MM
+    cap_r = spec.SAKURA_BOTTLE_CAP_DIAMETER_MM / 2.0
+    cap_h = spec.SAKURA_BOTTLE_CAP_HEIGHT_MM
 
-    # Moving carriage + lateral slide + 3 individual U-shaped bottle clamps
-    cz = spec.SAKURA_STOWED_CARRIAGE_Z_MM - lift_mm
-    cy_in = y_out + 4.0 + slide_mm  # 203 + slide_mm (4 mm clearance from guide rail)
-    cy_out = cy_in + spec.SAKURA_CARRIAGE_Y_MM  # 237 + slide_mm
-    half_cx = spec.SAKURA_CARRIAGE_X_MM / 2.0  # 120 mm
-    half_cz = spec.SAKURA_CARRIAGE_Z_MM / 2.0
+    body = b3d.Cylinder(radius=body_r, height=body_h).move(
+        b3d.Location((cx_mm, cy_mm, z_bottom_mm + body_h / 2.0))
+    )
+    neck = b3d.Cylinder(radius=neck_r, height=neck_h).move(
+        b3d.Location((cx_mm, cy_mm, z_bottom_mm + body_h + neck_h / 2.0))
+    )
+    cap = b3d.Cylinder(radius=cap_r, height=cap_h).move(
+        b3d.Location((cx_mm, cy_mm, z_bottom_mm + body_h + neck_h + cap_h / 2.0))
+    )
+    return _fuse_all([body, neck, cap])
 
-    carriage = _box_from_bounds(
-        -half_cx,
-        half_cx,
-        min(sign * cy_in, sign * cy_out),
-        max(sign * cy_in, sign * cy_out),
-        cz - half_cz,
-        cz + half_cz,
+
+def _build_sakura_hand(
+    side: str,
+    slide_mm: float,
+    lift_mm: float,
+    fork_retracted: spec.ForkStateTuple = (False, False, False),
+) -> list[PartItem]:
+    """Build one 3-bottle neck-hook sakura hand unit on +Y ('left') or -Y ('right').
+
+    Physical kinematic chain (no floating subassemblies):
+    1. `sakura_tower_{side}`: fixed Z-lift guide frame mounted flush on upper deck.
+    2. `sakura_lift_{side}`: Z-lift carriage riding on the tower posts.
+    3. `sakura_slide_rails_{side}` + `sakura_housing_{side}`: lateral slide rails
+       bridging the lift carriage to the 3-slot fork manifold + lower open sway guide.
+    4. `sakura_fork_{side}_{0,1,2}`: 3 independent sliding U-forks that hook under
+       the bottle cap/flange (Ø34 mm) around the neck (Ø28 mm) and retract individually
+       for straight-down gravity drop without any clamping arm.
+    """
+    if side not in ("left", "right"):
+        raise ValueError(f"side must be 'left' or 'right', got {side!r}")
+    if len(fork_retracted) != spec.SAKURA_SLOT_COUNT:
+        raise ValueError(
+            f"fork_retracted must have {spec.SAKURA_SLOT_COUNT} entries, got {len(fork_retracted)}"
+        )
+
+    sign = 1.0 if side == "left" else -1.0
+    group_name = f"sakura_hand_{side}"
+
+    # 1. Fixed Z-lift tower mounted directly on upper deck (y = 195..215, z = 138..396)
+    y_rail_in = spec.SAKURA_RAIL_Y_INNER_MM
+    y_rail_out = y_rail_in + spec.SAKURA_RAIL_DEPTH_Y_MM  # 215 mm
+    half_rx = spec.SAKURA_RAIL_WIDTH_X_MM / 2.0  # 132 mm
+    post_w = spec.SAKURA_RAIL_POST_X_MM  # 18 mm -> open window x in [-114, +114]
+    z_base = spec.SAKURA_BASE_Z_MM  # 138 mm
+    z_top = z_base + spec.SAKURA_RAIL_HEIGHT_MM  # 396 mm
+    ry0, ry1 = _y_bounds(sign, y_rail_in, y_rail_out)
+
+    post_f = _box_from_bounds(half_rx - post_w, half_rx, ry0, ry1, z_base, z_top)
+    post_r = _box_from_bounds(-half_rx, -half_rx + post_w, ry0, ry1, z_base, z_top)
+    tie_b = _box_from_bounds(-half_rx, half_rx, ry0, ry1, z_base, z_base + 16.0)
+    tie_t = _box_from_bounds(-half_rx, half_rx, ry0, ry1, z_top - 16.0, z_top)
+    tower_shape = _fuse_all([post_f, post_r, tie_b, tie_t])
+
+    # 2. Moving Z-lift carriage riding on outer face of tower (y = 215..227)
+    z_fork_mid = spec.SAKURA_STOWED_FORK_Z_MM - lift_mm
+    y_lift_in = y_rail_out  # 215 mm
+    y_lift_out = y_lift_in + spec.SAKURA_LIFT_CARRIAGE_DEPTH_Y_MM  # 227 mm
+    ly0, ly1 = _y_bounds(sign, y_lift_in, y_lift_out)
+    # Crossbar sits below the fork plane (z_fork_mid - 30 .. z_fork_mid - 12) so retracted forks clear it
+    lift_carriage = _box_from_bounds(
+        -half_rx, half_rx, ly0, ly1, z_fork_mid - 30.0, z_fork_mid - 12.0
     )
 
-    # 3 individual U-shaped clamps along X = -82, 0, +82 mm
-    clamp_y0 = cy_out
-    clamp_y1 = cy_out + spec.SAKURA_CLAMP_DEPTH_Y_MM  # 311 + slide_mm
-    half_ch = spec.SAKURA_CLAMP_HEIGHT_MM / 2.0
-    w = spec.SAKURA_CLAMP_WALL_MM
-    clamps: list[b3d.Shape] = [carriage]
-    for i in (-1, 0, 1):
-        cx = i * spec.SAKURA_CLAMP_PITCH_X_MM
-        # Each clamp has two side fingers (inner clear width 68 mm for Ø66 mm bottle)
-        finger_l = _box_from_bounds(
-            cx + 34.0,
-            cx + 34.0 + w,
-            min(sign * clamp_y0, sign * clamp_y1),
-            max(sign * clamp_y0, sign * clamp_y1),
-            cz - half_ch,
-            cz + half_ch,
-        )
-        finger_r = _box_from_bounds(
-            cx - 34.0 - w,
-            cx - 34.0,
-            min(sign * clamp_y0, sign * clamp_y1),
-            max(sign * clamp_y0, sign * clamp_y1),
-            cz - half_ch,
-            cz + half_ch,
-        )
-        clamps.extend([finger_l, finger_r])
+    # 3a. Lateral slide rails (aluminum) bridging lift carriage to fork housing continuously
+    y_house_in = y_lift_out + spec.SAKURA_SLIDE_RAIL_MIN_Y_MM + slide_mm  # 235 + slide
+    y_house_out = y_house_in + spec.SAKURA_HOUSING_DEPTH_Y_MM  # 255 + slide
+    sry0, sry1 = _y_bounds(sign, y_lift_out, y_house_in)
+    rail_f = _box_from_bounds(114.0, 126.0, sry0, sry1, z_fork_mid - 28.0, z_fork_mid - 14.0)
+    rail_r = _box_from_bounds(-126.0, -114.0, sry0, sry1, z_fork_mid - 28.0, z_fork_mid - 14.0)
+    slide_rails = b3d.Compound(children=[rail_f, rail_r])
 
-    moving_head = _fuse_all(clamps)
-    unit = b3d.Compound(children=[guide_frame, moving_head])
-    return PartItem(
-        name=f"sakura_hand_{side}",
-        group=f"sakura_hand_{side}",
-        urdf_link=f"sakura_hand_{side}_link",
-        shape=unit,
-        density_kg_m3=spec.DENSITY_PETG_KG_M3,
-        rgba=(0.94, 0.42, 0.66, 1.0),
+    # 3b. 3D-printed 3-slot fork housing manifold + lower open sway guide (no clamping arm)
+    hy0, hy1 = _y_bounds(sign, y_house_in, y_house_out)
+    half_fork_z = spec.SAKURA_FORK_THICKNESS_Z_MM / 2.0  # 4 mm
+    housing_base = _box_from_bounds(
+        -126.0, 126.0, hy0, hy1, z_fork_mid - 28.0, z_fork_mid - half_fork_z
     )
+    # 4 vertical guide ribs framing the 3 fork channels (clear of fork outer width +/-27 mm)
+    guide_ribs = [
+        _box_from_bounds(x0, x1, hy0, hy1, z_fork_mid - half_fork_z, z_fork_mid + half_fork_z + 2.0)
+        for x0, x1 in ((-114.0, -110.0), (-43.0, -39.0), (39.0, 43.0), (110.0, 114.0))
+    ]
+
+    # Lower open sway guide at mid-body height (non-contact rear rest, open outward for free drop)
+    z_guide_mid = z_fork_mid - spec.SAKURA_SWAY_GUIDE_Z_BELOW_FORK_MM
+    z_guide_bot = z_guide_mid - 8.0
+    z_guide_top = z_guide_mid + 8.0
+    dy0, dy1 = _y_bounds(sign, y_house_out - 12.0, y_house_out)
+    drop_f = _box_from_bounds(116.0, 124.0, dy0, dy1, z_guide_bot, z_fork_mid - 28.0)
+    drop_r = _box_from_bounds(-124.0, -116.0, dy0, dy1, z_guide_bot, z_fork_mid - 28.0)
+    # Rear horizontal bar + shallow non-contact pads (staying 2 mm clear of Ø67 mm bottle body)
+    y_bottle = y_house_out + spec.SAKURA_BOTTLE_OFFSET_Y_FROM_HOUSING_MM  # 297 + slide
+    y_body_inner = y_bottle - spec.SAKURA_BOTTLE_BODY_DIAMETER_MM / 2.0  # 263.5 + slide
+    y_guide_face = y_body_inner - spec.SAKURA_SWAY_GUIDE_CLEARANCE_MM  # 261.5 + slide
+    gy0, gy1 = _y_bounds(sign, y_house_out - 10.0, y_guide_face)
+    sway_bar = _box_from_bounds(-124.0, 124.0, gy0, gy1, z_guide_bot, z_guide_top)
+
+    housing_shape = _fuse_all([housing_base, *guide_ribs, drop_f, drop_r, sway_bar])
+
+    # 4. Three independent sliding U-forks (neck-hook, straight-down release)
+    half_slot = spec.SAKURA_FORK_SLOT_WIDTH_MM / 2.0  # 15 mm
+    tine_w = spec.SAKURA_FORK_TINE_WIDTH_MM  # 12 mm
+    outer_x = half_slot + tine_w  # 27 mm
+    y_stem_in_hold = y_house_in + 2.0  # 237 + slide
+    y_groove_back_hold = y_bottle - spec.SAKURA_FORK_GROOVE_BACK_OFFSET_MM  # 281 + slide
+    y_tip_hold = y_bottle + spec.SAKURA_FORK_TIP_PAST_CENTER_MM  # 321 + slide
+
+    fork_items: list[PartItem] = []
+    for slot_idx in range(spec.SAKURA_SLOT_COUNT):
+        cx = (slot_idx - 1) * spec.SAKURA_SLOT_PITCH_X_MM
+        retract_mm = _fork_retract_ratio(fork_retracted[slot_idx]) * spec.SAKURA_FORK_RETRACT_STROKE_MM
+        stem_y0, stem_y1 = _y_bounds(sign, y_stem_in_hold - retract_mm, y_groove_back_hold - retract_mm)
+        tine_y0, tine_y1 = _y_bounds(sign, y_groove_back_hold - retract_mm, y_tip_hold - retract_mm)
+        fz0, fz1 = z_fork_mid - half_fork_z, z_fork_mid + half_fork_z
+
+        stem = _box_from_bounds(cx - outer_x, cx + outer_x, stem_y0, stem_y1, fz0, fz1)
+        tine_pos = _box_from_bounds(cx + half_slot, cx + outer_x, tine_y0, tine_y1, fz0, fz1)
+        tine_neg = _box_from_bounds(cx - outer_x, cx - half_slot, tine_y0, tine_y1, fz0, fz1)
+        fork_solid = _fuse_all([stem, tine_pos, tine_neg])
+
+        fork_items.append(
+            PartItem(
+                name=f"sakura_fork_{side}_{slot_idx}",
+                group=group_name,
+                urdf_link=f"sakura_fork_{side}_{slot_idx}_link",
+                shape=fork_solid,
+                density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+                rgba=(0.98, 0.52, 0.74, 1.0),
+            )
+        )
+
+    return [
+        PartItem(
+            name=f"sakura_tower_{side}",
+            group=group_name,
+            urdf_link=f"sakura_tower_{side}_link",
+            shape=tower_shape,
+            density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
+            rgba=(0.68, 0.30, 0.48, 1.0),
+        ),
+        PartItem(
+            name=f"sakura_lift_{side}",
+            group=group_name,
+            urdf_link=f"sakura_lift_{side}_link",
+            shape=lift_carriage,
+            density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
+            rgba=(0.78, 0.34, 0.56, 1.0),
+        ),
+        PartItem(
+            name=f"sakura_slide_rails_{side}",
+            group=group_name,
+            urdf_link=f"sakura_carriage_{side}_link",
+            shape=slide_rails,
+            density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
+            rgba=(0.72, 0.36, 0.54, 1.0),
+        ),
+        PartItem(
+            name=f"sakura_housing_{side}",
+            group=group_name,
+            urdf_link=f"sakura_carriage_{side}_link",
+            shape=housing_shape,
+            density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+            rgba=(0.92, 0.40, 0.64, 1.0),
+        ),
+        *fork_items,
+    ]
 
 
-def _build_dice_rotator(pose: spec.RobotPoseConfig) -> PartItem:
-    """Build -X rear dice rotation unit (Z-lift 100 mm + parallel clamp + 1-axis wrist)."""
-    # Fixed Z-lift tower on rear of upper deck (x = -188..-160, y = -100..100, z = 144..354)
+def _build_dice_rotator(pose: spec.RobotPoseConfig) -> list[PartItem]:
+    """Build -X rear dice rotation unit (hollow aluminum tower + 3D-printed clamp)."""
+    # Fixed Z-lift tower on rear of upper deck (x = -188..-160, y = -100..100, z = 138..348)
     x_in = spec.DICE_TOWER_X_INNER_MM
     x_out = x_in - spec.DICE_TOWER_DEPTH_X_MM  # -188 mm
     half_y = spec.DICE_TOWER_WIDTH_Y_MM / 2.0  # 100 mm
@@ -582,15 +750,24 @@ def _build_dice_rotator(pose: spec.RobotPoseConfig) -> PartItem:
     if pose.dice_deploy_angle_deg < 45.0:
         clamp_world = clamp_world.move(b3d.Location((-55.0, 0.0, 0.0)))
 
-    unit = b3d.Compound(children=[tower, clamp_world])
-    return PartItem(
-        name="dice_rotator",
-        group="dice_rotator",
-        urdf_link="dice_rotator_link",
-        shape=unit,
-        density_kg_m3=spec.DENSITY_POM_KG_M3,
-        rgba=(0.24, 0.72, 0.52, 1.0),
-    )
+    return [
+        PartItem(
+            name="dice_tower",
+            group="dice_rotator",
+            urdf_link="dice_rotator_link",
+            shape=tower,
+            density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
+            rgba=(0.18, 0.56, 0.40, 1.0),
+        ),
+        PartItem(
+            name="dice_clamp",
+            group="dice_rotator",
+            urdf_link="dice_rotator_link",
+            shape=clamp_world,
+            density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+            rgba=(0.24, 0.72, 0.52, 1.0),
+        ),
+    ]
 
 
 def build_robot_assembly(pose: spec.RobotPoseConfig | str = "stowed") -> RobotAssembly:
@@ -607,12 +784,53 @@ def build_robot_assembly(pose: spec.RobotPoseConfig | str = "stowed") -> RobotAs
         _build_electronics_bay(),
         *_build_wheels_and_motors(),
         _build_upper_frame(),
-        _build_catapult(pose_cfg),
-        _build_sakura_hand("left", pose_cfg.sakura_left_slide_mm, pose_cfg.sakura_left_lift_mm),
-        _build_sakura_hand("right", pose_cfg.sakura_right_slide_mm, pose_cfg.sakura_right_lift_mm),
-        _build_dice_rotator(pose_cfg),
+        *_build_catapult(pose_cfg),
+        *_build_sakura_hand(
+            "left",
+            pose_cfg.sakura_left_slide_mm,
+            pose_cfg.sakura_left_lift_mm,
+            pose_cfg.sakura_left_fork_retracted,
+        ),
+        *_build_sakura_hand(
+            "right",
+            pose_cfg.sakura_right_slide_mm,
+            pose_cfg.sakura_right_lift_mm,
+            pose_cfg.sakura_right_fork_retracted,
+        ),
+        *_build_dice_rotator(pose_cfg),
     ]
     return RobotAssembly(pose=pose_cfg, parts=tuple(parts))
+
+
+def compute_shape_intersection_volume_mm3(shape_a: b3d.Shape, shape_b: b3d.Shape) -> float:
+    """Compute exact 3D Boolean intersection volume (mm^3) between two shapes."""
+    if not _bboxes_overlap(shape_a.bounding_box(), shape_b.bounding_box()):
+        return 0.0
+    return _shape_solids_volume(shape_a.intersect(shape_b))
+
+
+def compute_sakura_fork_cap_xy_overlap_mm2(
+    fork_shape: b3d.Shape,
+    bottle_cx_mm: float,
+    bottle_cy_mm: float,
+) -> float:
+    """Compute XY projected overlap area (mm^2) between a U-fork and the Ø34 mm bottle cap.
+
+    Extrudes the cap circle across the fork's Z span and divides the resulting
+    Boolean intersection volume by the fork's Z thickness to get exact XY overlap area.
+    """
+    bb = fork_shape.bounding_box()
+    z_min = float(bb.min.Z)
+    z_max = float(bb.max.Z)
+    z_thickness = z_max - z_min
+    if z_thickness <= 0.0:
+        return 0.0
+    cap_prism = b3d.Cylinder(
+        radius=spec.SAKURA_BOTTLE_CAP_DIAMETER_MM / 2.0,
+        height=z_thickness,
+    ).move(b3d.Location((bottle_cx_mm, bottle_cy_mm, 0.5 * (z_min + z_max))))
+    vol = compute_shape_intersection_volume_mm3(fork_shape, cap_prism)
+    return vol / z_thickness
 
 
 # =============================================================================

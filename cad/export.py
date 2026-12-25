@@ -34,6 +34,8 @@ DEPLOYED_OVERVIEW_POSE = spec.RobotPoseConfig(
     sakura_left_lift_mm=110.0,
     sakura_right_slide_mm=spec.SAKURA_SLIDE_STROKE_MAX_MM,
     sakura_right_lift_mm=110.0,
+    sakura_left_fork_retracted=(True, False, False),
+    sakura_right_fork_retracted=(False, True, False),
     dice_deploy_angle_deg=0.0,
     dice_lift_mm=95.0,
     dice_wrist_roll_deg=45.0,
@@ -195,6 +197,9 @@ def export_inertial_params(
         f'  <xacro:property name="cad_wheel_ixx" value="{w_ixx:.8f}"/>',
         f'  <xacro:property name="cad_wheel_iyy" value="{w_ixx:.8f}"/>',
         f'  <xacro:property name="cad_wheel_izz" value="{w_izz:.8f}"/>',
+        f'  <xacro:property name="cad_sakura_z_stroke" value="{spec.SAKURA_Z_STROKE_MAX_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_sakura_slide_stroke" value="{spec.SAKURA_SLIDE_STROKE_MAX_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_sakura_fork_retract_stroke" value="{spec.SAKURA_FORK_RETRACT_STROKE_MM * MM_TO_M:.6f}"/>',
     ]
     for name, mp in sorted(link_mps.items()):
         if name.startswith("wheel_"):

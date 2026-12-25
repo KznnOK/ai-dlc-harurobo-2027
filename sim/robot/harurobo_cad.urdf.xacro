@@ -101,42 +101,256 @@
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
 
+  <!-- === Dual 3-Bottle Neck-Hook Sakura Hands (Z-lift + lateral slide + 6 independent U-forks) === -->
+
+  <!-- Left (+Y) 3-bottle neck-hook sakura hand -->
   <xacro:cad_mesh_link
-    name="sakura_hand_left_link"
+    name="sakura_tower_left_link"
     material="cad_sakura"
-    mass="${cad_sakura_hand_left_link_mass}"
-    cog_x="${cad_sakura_hand_left_link_cog_x}"
-    cog_y="${cad_sakura_hand_left_link_cog_y}"
-    cog_z="${cad_sakura_hand_left_link_cog_z}"
-    ixx="${cad_sakura_hand_left_link_ixx}"
-    iyy="${cad_sakura_hand_left_link_iyy}"
-    izz="${cad_sakura_hand_left_link_izz}"
-    ixy="${cad_sakura_hand_left_link_ixy}"
-    ixz="${cad_sakura_hand_left_link_ixz}"
-    iyz="${cad_sakura_hand_left_link_iyz}"/>
-  <joint name="base_to_sakura_hand_left" type="fixed">
+    mass="${cad_sakura_tower_left_link_mass}"
+    cog_x="${cad_sakura_tower_left_link_cog_x}"
+    cog_y="${cad_sakura_tower_left_link_cog_y}"
+    cog_z="${cad_sakura_tower_left_link_cog_z}"
+    ixx="${cad_sakura_tower_left_link_ixx}"
+    iyy="${cad_sakura_tower_left_link_iyy}"
+    izz="${cad_sakura_tower_left_link_izz}"
+    ixy="${cad_sakura_tower_left_link_ixy}"
+    ixz="${cad_sakura_tower_left_link_ixz}"
+    iyz="${cad_sakura_tower_left_link_iyz}"/>
+  <joint name="base_to_sakura_tower_left" type="fixed">
     <parent link="base_link"/>
-    <child link="sakura_hand_left_link"/>
+    <child link="sakura_tower_left_link"/>
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
 
   <xacro:cad_mesh_link
-    name="sakura_hand_right_link"
+    name="sakura_lift_left_link"
     material="cad_sakura"
-    mass="${cad_sakura_hand_right_link_mass}"
-    cog_x="${cad_sakura_hand_right_link_cog_x}"
-    cog_y="${cad_sakura_hand_right_link_cog_y}"
-    cog_z="${cad_sakura_hand_right_link_cog_z}"
-    ixx="${cad_sakura_hand_right_link_ixx}"
-    iyy="${cad_sakura_hand_right_link_iyy}"
-    izz="${cad_sakura_hand_right_link_izz}"
-    ixy="${cad_sakura_hand_right_link_ixy}"
-    ixz="${cad_sakura_hand_right_link_ixz}"
-    iyz="${cad_sakura_hand_right_link_iyz}"/>
-  <joint name="base_to_sakura_hand_right" type="fixed">
-    <parent link="base_link"/>
-    <child link="sakura_hand_right_link"/>
+    mass="${cad_sakura_lift_left_link_mass}"
+    cog_x="${cad_sakura_lift_left_link_cog_x}"
+    cog_y="${cad_sakura_lift_left_link_cog_y}"
+    cog_z="${cad_sakura_lift_left_link_cog_z}"
+    ixx="${cad_sakura_lift_left_link_ixx}"
+    iyy="${cad_sakura_lift_left_link_iyy}"
+    izz="${cad_sakura_lift_left_link_izz}"
+    ixy="${cad_sakura_lift_left_link_ixy}"
+    ixz="${cad_sakura_lift_left_link_ixz}"
+    iyz="${cad_sakura_lift_left_link_iyz}"/>
+  <joint name="sakura_lift_left_joint" type="prismatic">
+    <parent link="sakura_tower_left_link"/>
+    <child link="sakura_lift_left_link"/>
     <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 0 -1"/>
+    <limit lower="0.0" upper="${cad_sakura_z_stroke}" effort="50.0" velocity="0.5"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="sakura_carriage_left_link"
+    material="cad_sakura"
+    mass="${cad_sakura_carriage_left_link_mass}"
+    cog_x="${cad_sakura_carriage_left_link_cog_x}"
+    cog_y="${cad_sakura_carriage_left_link_cog_y}"
+    cog_z="${cad_sakura_carriage_left_link_cog_z}"
+    ixx="${cad_sakura_carriage_left_link_ixx}"
+    iyy="${cad_sakura_carriage_left_link_iyy}"
+    izz="${cad_sakura_carriage_left_link_izz}"
+    ixy="${cad_sakura_carriage_left_link_ixy}"
+    ixz="${cad_sakura_carriage_left_link_ixz}"
+    iyz="${cad_sakura_carriage_left_link_iyz}"/>
+  <joint name="sakura_slide_left_joint" type="prismatic">
+    <parent link="sakura_lift_left_link"/>
+    <child link="sakura_carriage_left_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="0.0" upper="${cad_sakura_slide_stroke}" effort="40.0" velocity="0.5"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="sakura_fork_left_0_link"
+    material="cad_sakura"
+    mass="${cad_sakura_fork_left_0_link_mass}"
+    cog_x="${cad_sakura_fork_left_0_link_cog_x}"
+    cog_y="${cad_sakura_fork_left_0_link_cog_y}"
+    cog_z="${cad_sakura_fork_left_0_link_cog_z}"
+    ixx="${cad_sakura_fork_left_0_link_ixx}"
+    iyy="${cad_sakura_fork_left_0_link_iyy}"
+    izz="${cad_sakura_fork_left_0_link_izz}"
+    ixy="${cad_sakura_fork_left_0_link_ixy}"
+    ixz="${cad_sakura_fork_left_0_link_ixz}"
+    iyz="${cad_sakura_fork_left_0_link_iyz}"/>
+  <joint name="sakura_fork_left_0_joint" type="prismatic">
+    <parent link="sakura_carriage_left_link"/>
+    <child link="sakura_fork_left_0_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0.0" upper="${cad_sakura_fork_retract_stroke}" effort="20.0" velocity="0.5"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="sakura_fork_left_1_link"
+    material="cad_sakura"
+    mass="${cad_sakura_fork_left_1_link_mass}"
+    cog_x="${cad_sakura_fork_left_1_link_cog_x}"
+    cog_y="${cad_sakura_fork_left_1_link_cog_y}"
+    cog_z="${cad_sakura_fork_left_1_link_cog_z}"
+    ixx="${cad_sakura_fork_left_1_link_ixx}"
+    iyy="${cad_sakura_fork_left_1_link_iyy}"
+    izz="${cad_sakura_fork_left_1_link_izz}"
+    ixy="${cad_sakura_fork_left_1_link_ixy}"
+    ixz="${cad_sakura_fork_left_1_link_ixz}"
+    iyz="${cad_sakura_fork_left_1_link_iyz}"/>
+  <joint name="sakura_fork_left_1_joint" type="prismatic">
+    <parent link="sakura_carriage_left_link"/>
+    <child link="sakura_fork_left_1_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0.0" upper="${cad_sakura_fork_retract_stroke}" effort="20.0" velocity="0.5"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="sakura_fork_left_2_link"
+    material="cad_sakura"
+    mass="${cad_sakura_fork_left_2_link_mass}"
+    cog_x="${cad_sakura_fork_left_2_link_cog_x}"
+    cog_y="${cad_sakura_fork_left_2_link_cog_y}"
+    cog_z="${cad_sakura_fork_left_2_link_cog_z}"
+    ixx="${cad_sakura_fork_left_2_link_ixx}"
+    iyy="${cad_sakura_fork_left_2_link_iyy}"
+    izz="${cad_sakura_fork_left_2_link_izz}"
+    ixy="${cad_sakura_fork_left_2_link_ixy}"
+    ixz="${cad_sakura_fork_left_2_link_ixz}"
+    iyz="${cad_sakura_fork_left_2_link_iyz}"/>
+  <joint name="sakura_fork_left_2_joint" type="prismatic">
+    <parent link="sakura_carriage_left_link"/>
+    <child link="sakura_fork_left_2_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0.0" upper="${cad_sakura_fork_retract_stroke}" effort="20.0" velocity="0.5"/>
+  </joint>
+
+  <!-- Right (-Y) 3-bottle neck-hook sakura hand -->
+  <xacro:cad_mesh_link
+    name="sakura_tower_right_link"
+    material="cad_sakura"
+    mass="${cad_sakura_tower_right_link_mass}"
+    cog_x="${cad_sakura_tower_right_link_cog_x}"
+    cog_y="${cad_sakura_tower_right_link_cog_y}"
+    cog_z="${cad_sakura_tower_right_link_cog_z}"
+    ixx="${cad_sakura_tower_right_link_ixx}"
+    iyy="${cad_sakura_tower_right_link_iyy}"
+    izz="${cad_sakura_tower_right_link_izz}"
+    ixy="${cad_sakura_tower_right_link_ixy}"
+    ixz="${cad_sakura_tower_right_link_ixz}"
+    iyz="${cad_sakura_tower_right_link_iyz}"/>
+  <joint name="base_to_sakura_tower_right" type="fixed">
+    <parent link="base_link"/>
+    <child link="sakura_tower_right_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="sakura_lift_right_link"
+    material="cad_sakura"
+    mass="${cad_sakura_lift_right_link_mass}"
+    cog_x="${cad_sakura_lift_right_link_cog_x}"
+    cog_y="${cad_sakura_lift_right_link_cog_y}"
+    cog_z="${cad_sakura_lift_right_link_cog_z}"
+    ixx="${cad_sakura_lift_right_link_ixx}"
+    iyy="${cad_sakura_lift_right_link_iyy}"
+    izz="${cad_sakura_lift_right_link_izz}"
+    ixy="${cad_sakura_lift_right_link_ixy}"
+    ixz="${cad_sakura_lift_right_link_ixz}"
+    iyz="${cad_sakura_lift_right_link_iyz}"/>
+  <joint name="sakura_lift_right_joint" type="prismatic">
+    <parent link="sakura_tower_right_link"/>
+    <child link="sakura_lift_right_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 0 -1"/>
+    <limit lower="0.0" upper="${cad_sakura_z_stroke}" effort="50.0" velocity="0.5"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="sakura_carriage_right_link"
+    material="cad_sakura"
+    mass="${cad_sakura_carriage_right_link_mass}"
+    cog_x="${cad_sakura_carriage_right_link_cog_x}"
+    cog_y="${cad_sakura_carriage_right_link_cog_y}"
+    cog_z="${cad_sakura_carriage_right_link_cog_z}"
+    ixx="${cad_sakura_carriage_right_link_ixx}"
+    iyy="${cad_sakura_carriage_right_link_iyy}"
+    izz="${cad_sakura_carriage_right_link_izz}"
+    ixy="${cad_sakura_carriage_right_link_ixy}"
+    ixz="${cad_sakura_carriage_right_link_ixz}"
+    iyz="${cad_sakura_carriage_right_link_iyz}"/>
+  <joint name="sakura_slide_right_joint" type="prismatic">
+    <parent link="sakura_lift_right_link"/>
+    <child link="sakura_carriage_right_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0.0" upper="${cad_sakura_slide_stroke}" effort="40.0" velocity="0.5"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="sakura_fork_right_0_link"
+    material="cad_sakura"
+    mass="${cad_sakura_fork_right_0_link_mass}"
+    cog_x="${cad_sakura_fork_right_0_link_cog_x}"
+    cog_y="${cad_sakura_fork_right_0_link_cog_y}"
+    cog_z="${cad_sakura_fork_right_0_link_cog_z}"
+    ixx="${cad_sakura_fork_right_0_link_ixx}"
+    iyy="${cad_sakura_fork_right_0_link_iyy}"
+    izz="${cad_sakura_fork_right_0_link_izz}"
+    ixy="${cad_sakura_fork_right_0_link_ixy}"
+    ixz="${cad_sakura_fork_right_0_link_ixz}"
+    iyz="${cad_sakura_fork_right_0_link_iyz}"/>
+  <joint name="sakura_fork_right_0_joint" type="prismatic">
+    <parent link="sakura_carriage_right_link"/>
+    <child link="sakura_fork_right_0_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="0.0" upper="${cad_sakura_fork_retract_stroke}" effort="20.0" velocity="0.5"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="sakura_fork_right_1_link"
+    material="cad_sakura"
+    mass="${cad_sakura_fork_right_1_link_mass}"
+    cog_x="${cad_sakura_fork_right_1_link_cog_x}"
+    cog_y="${cad_sakura_fork_right_1_link_cog_y}"
+    cog_z="${cad_sakura_fork_right_1_link_cog_z}"
+    ixx="${cad_sakura_fork_right_1_link_ixx}"
+    iyy="${cad_sakura_fork_right_1_link_iyy}"
+    izz="${cad_sakura_fork_right_1_link_izz}"
+    ixy="${cad_sakura_fork_right_1_link_ixy}"
+    ixz="${cad_sakura_fork_right_1_link_ixz}"
+    iyz="${cad_sakura_fork_right_1_link_iyz}"/>
+  <joint name="sakura_fork_right_1_joint" type="prismatic">
+    <parent link="sakura_carriage_right_link"/>
+    <child link="sakura_fork_right_1_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="0.0" upper="${cad_sakura_fork_retract_stroke}" effort="20.0" velocity="0.5"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="sakura_fork_right_2_link"
+    material="cad_sakura"
+    mass="${cad_sakura_fork_right_2_link_mass}"
+    cog_x="${cad_sakura_fork_right_2_link_cog_x}"
+    cog_y="${cad_sakura_fork_right_2_link_cog_y}"
+    cog_z="${cad_sakura_fork_right_2_link_cog_z}"
+    ixx="${cad_sakura_fork_right_2_link_ixx}"
+    iyy="${cad_sakura_fork_right_2_link_iyy}"
+    izz="${cad_sakura_fork_right_2_link_izz}"
+    ixy="${cad_sakura_fork_right_2_link_ixy}"
+    ixz="${cad_sakura_fork_right_2_link_ixz}"
+    iyz="${cad_sakura_fork_right_2_link_iyz}"/>
+  <joint name="sakura_fork_right_2_joint" type="prismatic">
+    <parent link="sakura_carriage_right_link"/>
+    <child link="sakura_fork_right_2_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="0.0" upper="${cad_sakura_fork_retract_stroke}" effort="20.0" velocity="0.5"/>
   </joint>
 
   <xacro:cad_mesh_link

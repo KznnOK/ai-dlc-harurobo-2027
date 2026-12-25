@@ -45,9 +45,17 @@ DICE_MASS_KG: float = 0.100  # [PROVISIONAL] Lightweight sponge ~100 g
 DICE_MU: float = 0.70  # [PROVISIONAL] Sponge-on-linoleum friction
 DICE_RESTITUTION: float = 0.10  # [PROVISIONAL] Low-bounce sponge
 
-# 2. Sakura Bottle (桜ボトル): 500 ml PET bottle, 150 g (official)
-SAKURA_DIAMETER_M: float = 0.066  # [PROVISIONAL] Standard 500 ml PET diameter (66 mm)
-SAKURA_HEIGHT_M: float = 0.205  # [PROVISIONAL] Standard 500 ml PET height (205 mm)
+# 2. Sakura Bottle (桜ボトル): 500 ml carbonated PET bottle (3-tier), 150 g (official)
+SAKURA_BODY_DIAMETER_M: float = 0.067  # [PROVISIONAL] 500 ml PET body diameter (67 mm)
+SAKURA_BODY_HEIGHT_M: float = 0.170  # [PROVISIONAL] 500 ml PET body height (170 mm)
+SAKURA_NECK_DIAMETER_M: float = 0.028  # [PROVISIONAL] PET neck diameter (28 mm)
+SAKURA_NECK_HEIGHT_M: float = 0.025  # [PROVISIONAL] PET neck height (25 mm)
+SAKURA_CAP_DIAMETER_M: float = 0.034  # [PROVISIONAL] Cap / neck flange outer diameter (34 mm)
+SAKURA_CAP_HEIGHT_M: float = 0.020  # [PROVISIONAL] Cap / flange height (20 mm)
+SAKURA_DIAMETER_M: float = SAKURA_BODY_DIAMETER_M  # 67 mm outer diameter
+SAKURA_HEIGHT_M: float = (
+    SAKURA_BODY_HEIGHT_M + SAKURA_NECK_HEIGHT_M + SAKURA_CAP_HEIGHT_M
+)  # 215 mm total height
 SAKURA_MASS_KG: float = 0.150  # Official: 150 g
 SAKURA_MU: float = 0.50  # [PROVISIONAL] PET-on-linoleum friction
 SAKURA_RESTITUTION: float = 0.05  # [PROVISIONAL] Damped by internal superballs
