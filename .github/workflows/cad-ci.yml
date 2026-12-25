@@ -83,6 +83,8 @@ jobs:
             cad/build/robot_deployed.step
             cad/build/orthographic_stowed.svg
             cad/build/orthographic_deployed.svg
+            cad/build/herbicide_pickup_with_bottle.svg
+            cad/build/herbicide_windup_with_bottle.svg
             cad/build/inertial_params.yaml
             cad/build/inertial_params.xacro
             cad/build/meshes/
