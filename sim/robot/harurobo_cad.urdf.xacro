@@ -81,24 +81,103 @@
     ixz="${cad_base_link_ixz}"
     iyz="${cad_base_link_iyz}"/>
 
-  <!-- === Upper-tier dedicated 3 mechanisms (attached to base_link) === -->
+  <!-- === Mechanism 1 (+X Front-Center): 2-Axis Herbicide Overhand Swing-Arm + L-Cradle === -->
   <xacro:cad_mesh_link
-    name="catapult_link"
+    name="herbicide_mount_link"
     material="cad_catapult"
-    mass="${cad_catapult_link_mass}"
-    cog_x="${cad_catapult_link_cog_x}"
-    cog_y="${cad_catapult_link_cog_y}"
-    cog_z="${cad_catapult_link_cog_z}"
-    ixx="${cad_catapult_link_ixx}"
-    iyy="${cad_catapult_link_iyy}"
-    izz="${cad_catapult_link_izz}"
-    ixy="${cad_catapult_link_ixy}"
-    ixz="${cad_catapult_link_ixz}"
-    iyz="${cad_catapult_link_iyz}"/>
-  <joint name="base_to_catapult" type="fixed">
+    mass="${cad_herbicide_mount_link_mass}"
+    cog_x="${cad_herbicide_mount_link_cog_x}"
+    cog_y="${cad_herbicide_mount_link_cog_y}"
+    cog_z="${cad_herbicide_mount_link_cog_z}"
+    ixx="${cad_herbicide_mount_link_ixx}"
+    iyy="${cad_herbicide_mount_link_iyy}"
+    izz="${cad_herbicide_mount_link_izz}"
+    ixy="${cad_herbicide_mount_link_ixy}"
+    ixz="${cad_herbicide_mount_link_ixz}"
+    iyz="${cad_herbicide_mount_link_iyz}"/>
+  <joint name="base_to_herbicide_mount" type="fixed">
     <parent link="base_link"/>
-    <child link="catapult_link"/>
+    <child link="herbicide_mount_link"/>
     <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="herbicide_arm_link"
+    material="cad_catapult"
+    mass="${cad_herbicide_arm_link_mass}"
+    cog_x="${cad_herbicide_arm_link_cog_x}"
+    cog_y="${cad_herbicide_arm_link_cog_y}"
+    cog_z="${cad_herbicide_arm_link_cog_z}"
+    ixx="${cad_herbicide_arm_link_ixx}"
+    iyy="${cad_herbicide_arm_link_iyy}"
+    izz="${cad_herbicide_arm_link_izz}"
+    ixy="${cad_herbicide_arm_link_ixy}"
+    ixz="${cad_herbicide_arm_link_ixz}"
+    iyz="${cad_herbicide_arm_link_iyz}"/>
+  <!-- Positive rotation about +Y sweeps +Z -> +X (forward throwing motion):
+       q = 0 is stowed (+135 deg); q < 0 is windup (+185 deg); q > 0 is release/pickup. -->
+  <joint name="herbicide_swing_joint" type="revolute">
+    <parent link="herbicide_mount_link"/>
+    <child link="herbicide_arm_link"/>
+    <origin
+      xyz="${cad_herbicide_pivot_x} ${cad_herbicide_pivot_y} ${cad_herbicide_pivot_z}"
+      rpy="0 ${cad_herbicide_stowed_pitch_rad} 0"/>
+    <axis xyz="0 1 0"/>
+    <limit
+      lower="${cad_herbicide_swing_lower}"
+      upper="${cad_herbicide_swing_upper}"
+      effort="25.0"
+      velocity="15.0"/>
+    <dynamics damping="0.05" friction="0.02"/>
+  </joint>
+
+  <!-- Symmetric left (+Y) and right (-Y) clamp jaws: q = 0 closed, q > 0 open outward -->
+  <xacro:cad_mesh_link
+    name="herbicide_clamp_left_link"
+    material="cad_catapult"
+    mass="${cad_herbicide_clamp_left_link_mass}"
+    cog_x="${cad_herbicide_clamp_left_link_cog_x}"
+    cog_y="${cad_herbicide_clamp_left_link_cog_y}"
+    cog_z="${cad_herbicide_clamp_left_link_cog_z}"
+    ixx="${cad_herbicide_clamp_left_link_ixx}"
+    iyy="${cad_herbicide_clamp_left_link_iyy}"
+    izz="${cad_herbicide_clamp_left_link_izz}"
+    ixy="${cad_herbicide_clamp_left_link_ixy}"
+    ixz="${cad_herbicide_clamp_left_link_ixz}"
+    iyz="${cad_herbicide_clamp_left_link_iyz}"/>
+  <joint name="herbicide_clamp_left_joint" type="revolute">
+    <parent link="herbicide_arm_link"/>
+    <child link="herbicide_clamp_left_link"/>
+    <origin
+      xyz="${cad_herbicide_clamp_hinge_x} ${cad_herbicide_clamp_hinge_y} ${cad_herbicide_clamp_hinge_z}"
+      rpy="0 ${cad_herbicide_clamp_hinge_pitch_rad} 0"/>
+    <axis xyz="0 0 -1"/>
+    <limit lower="0.0" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
+    <dynamics damping="0.02" friction="0.01"/>
+  </joint>
+
+  <xacro:cad_mesh_link
+    name="herbicide_clamp_right_link"
+    material="cad_catapult"
+    mass="${cad_herbicide_clamp_right_link_mass}"
+    cog_x="${cad_herbicide_clamp_right_link_cog_x}"
+    cog_y="${cad_herbicide_clamp_right_link_cog_y}"
+    cog_z="${cad_herbicide_clamp_right_link_cog_z}"
+    ixx="${cad_herbicide_clamp_right_link_ixx}"
+    iyy="${cad_herbicide_clamp_right_link_iyy}"
+    izz="${cad_herbicide_clamp_right_link_izz}"
+    ixy="${cad_herbicide_clamp_right_link_ixy}"
+    ixz="${cad_herbicide_clamp_right_link_ixz}"
+    iyz="${cad_herbicide_clamp_right_link_iyz}"/>
+  <joint name="herbicide_clamp_right_joint" type="revolute">
+    <parent link="herbicide_arm_link"/>
+    <child link="herbicide_clamp_right_link"/>
+    <origin
+      xyz="${cad_herbicide_clamp_hinge_x} ${-cad_herbicide_clamp_hinge_y} ${cad_herbicide_clamp_hinge_z}"
+      rpy="0 ${cad_herbicide_clamp_hinge_pitch_rad} 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="0.0" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
+    <dynamics damping="0.02" friction="0.01"/>
   </joint>
 
   <!-- === Dual 3-Bottle Neck-Hook Sakura Hands (Z-lift + lateral slide + 6 independent U-forks) === -->

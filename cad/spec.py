@@ -70,9 +70,11 @@ DENSITY_STEEL_KG_M3: float = 7850.0
 MASS_ELECTRONICS_BAY_KG: float = 3.00  # <= 24V LiPo + MCU + motor drivers + wiring
 MASS_OMNI_WHEEL_KG: float = 0.50  # Matches harurobo.urdf.xacro (4 x 0.50 = 2.00 kg)
 MASS_DRIVE_MOTOR_KG: float = 0.35  # 4 x 0.35 = 1.40 kg
+MASS_HERBICIDE_SWING_MOTOR_KG: float = 0.55  # Swing drive motor + gearbox
+MASS_HERBICIDE_CLAMP_SERVO_KG: float = 0.12  # Clamp servo + linkage
 
 # =============================================================================
-# Competition Object Reference: 3-Tier Sakura Bottle (synced with objects_spec.py)
+# Competition Object Reference: 3-Tier Sakura & Herbicide Bottles (500 ml PET)
 # =============================================================================
 SAKURA_BOTTLE_BODY_DIAMETER_MM: float = SAKURA_BODY_DIAMETER_M * 1000.0  # 67.0 mm
 SAKURA_BOTTLE_BODY_HEIGHT_MM: float = SAKURA_BODY_HEIGHT_M * 1000.0  # 170.0 mm
@@ -82,6 +84,20 @@ SAKURA_BOTTLE_CAP_DIAMETER_MM: float = SAKURA_CAP_DIAMETER_M * 1000.0  # 34.0 mm
 SAKURA_BOTTLE_CAP_HEIGHT_MM: float = SAKURA_CAP_HEIGHT_M * 1000.0  # 20.0 mm
 SAKURA_BOTTLE_TOTAL_HEIGHT_MM: float = SAKURA_HEIGHT_M * 1000.0  # 215.0 mm
 SAKURA_BOTTLE_MASS_KG: float = SAKURA_MASS_KG  # 0.150 kg
+
+# 3-tier herbicide 500 ml PET bottle (Issue #22: Ø67x170 body + Ø28x25 neck + Ø34x20 cap, 150 g)
+HERBICIDE_BOTTLE_BODY_DIAMETER_MM: float = 67.0
+HERBICIDE_BOTTLE_BODY_HEIGHT_MM: float = 170.0
+HERBICIDE_BOTTLE_NECK_DIAMETER_MM: float = 28.0
+HERBICIDE_BOTTLE_NECK_HEIGHT_MM: float = 25.0
+HERBICIDE_BOTTLE_CAP_DIAMETER_MM: float = 34.0
+HERBICIDE_BOTTLE_CAP_HEIGHT_MM: float = 20.0
+HERBICIDE_BOTTLE_TOTAL_HEIGHT_MM: float = (
+    HERBICIDE_BOTTLE_BODY_HEIGHT_MM
+    + HERBICIDE_BOTTLE_NECK_HEIGHT_MM
+    + HERBICIDE_BOTTLE_CAP_HEIGHT_MM
+)  # 215.0 mm
+HERBICIDE_BOTTLE_MASS_KG: float = 0.150
 
 # =============================================================================
 # Lower Tier: 4-Wheel 45-deg X-Omni Chassis & Electronics Bay (mm)
@@ -139,25 +155,60 @@ UPPER_DECK_X_MM: float = 460.0
 UPPER_DECK_Y_MM: float = 460.0
 
 # =============================================================================
-# Mechanism 1 (+X Front-Center): Herbicide Bottle Throwing Catapult
+# Mechanism 1 (+X Front-Center): Herbicide Overhand Swing-Arm + L-Cradle
 # =============================================================================
-# 500 ml PET herbicide bottle nominal: diameter 66 mm, height 205 mm
-CATAPULT_PIVOT_X_MM: float = 110.0
-CATAPULT_PIVOT_Y_MM: float = 0.0
-CATAPULT_PIVOT_Z_MM: float = 180.0
-CATAPULT_MOUNT_BASE_Z_MM: float = 138.0  # Mounted cleanly on upper deck top (138 mm)
-CATAPULT_MOUNT_WIDTH_X_MM: float = 110.0
-CATAPULT_MOUNT_WIDTH_Y_MM: float = 120.0
+# 2-axis mechanism (Issue #22):
+#   1. Swing pitch axis (about +Y): positive URDF revolute angle rotates +Z -> +X
+#      (forward throwing sweep), i.e. elevation_deg = STOWED_ANGLE_DEG - deg(q_swing).
+#   2. Symmetric left/right clamp jaws (pre-opened at windup, closed only for pickup/carry).
+HERBICIDE_PIVOT_X_MM: float = 200.0
+HERBICIDE_PIVOT_Y_MM: float = 0.0
+HERBICIDE_PIVOT_Z_MM: float = 400.0  # Nominal pivot height (clears rear dice tower at windup)
+HERBICIDE_ARM_RADIUS_MM: float = 260.0  # Pivot to bottle hold-center distance
+HERBICIDE_MAX_HALF_WIDTH_Y_MM: float = 85.0  # Occupancy envelope y in [-85, +85] mm
 
-CATAPULT_ARM_LENGTH_MM: float = 430.0  # Nominal ~450 mm including C-holder
-CATAPULT_ARM_WIDTH_Y_MM: float = 28.0
-CATAPULT_ARM_DEPTH_MM: float = 22.0
+# Support tower mounted flush on upper deck (+X perimeter & central beam, z = 138..420 mm)
+HERBICIDE_MOUNT_BASE_Z_MM: float = UPPER_DECK_Z_MAX_MM  # 138.0 mm
+HERBICIDE_MOUNT_X_MIN_MM: float = 164.0
+HERBICIDE_MOUNT_X_MAX_MM: float = 228.0
+HERBICIDE_MOUNT_Y_HALF_MM: float = 64.0  # Fits cleanly on upper deck central beam (|y| <= 70)
+HERBICIDE_CHEEK_Y_INNER_MM: float = 44.0  # Clears twin arm bars (|y| <= 38) by 6 mm/side
+HERBICIDE_CHEEK_Y_OUTER_MM: float = 58.0
 
-# Side-entry C-holder + bottom support at arm tip (for Ø66 mm bottle)
-CATAPULT_HOLDER_INNER_RADIUS_MM: float = 36.0
-CATAPULT_HOLDER_OUTER_RADIUS_MM: float = 43.0
-CATAPULT_HOLDER_HEIGHT_MM: float = 75.0
-CATAPULT_HOLDER_BOTTOM_THICKNESS_MM: float = 8.0
+# Key elevation angles (side-view deg: +X = 0, +Z = +90, -X = +180)
+HERBICIDE_STOWED_ANGLE_DEG: float = 135.0
+HERBICIDE_PICKUP_ANGLE_DEG: float = -58.0
+HERBICIDE_WINDUP_ANGLE_DEG: float = 185.0
+HERBICIDE_RELEASE_ANGLE_DEG: float = 120.0
+HERBICIDE_SWING_ELEV_MIN_DEG: float = -65.0  # Lower bound of elevation (forward pickup limit)
+HERBICIDE_SWING_ELEV_MAX_DEG: float = 200.0  # Upper bound of elevation (windup limit)
+
+# Twin hollow-aluminum arm bars (straddle bottle cap Ø34 mm with open center channel |y| <= 22)
+HERBICIDE_ARM_BAR_Y_INNER_MM: float = 23.0  # 46 mm inner gap clears Ø34 mm cap by 6 mm/side
+HERBICIDE_ARM_BAR_Y_OUTER_MM: float = 35.0  # 12 mm bar width
+HERBICIDE_ARM_BAR_HEIGHT_MM: float = 16.0
+
+# L-cradle pocket (defined in pickup-upright bottle frame; open on -X/+Z->-Z release side)
+HERBICIDE_BOTTLE_HOLD_Z_LOCAL_MM: float = 179.5  # Reference point on bottle axis at radius R
+HERBICIDE_CRADLE_CLEARANCE_MM: float = 1.5  # Radial clearance from Ø67 mm bottle body
+HERBICIDE_CRADLE_WALL_THICKNESS_MM: float = 8.0
+HERBICIDE_CRADLE_HALF_WIDTH_Y_MM: float = 39.0
+HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM: float = 118.0  # Strictly >= 110 mm in pickup pose
+HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM: float = 180.0
+HERBICIDE_CRADLE_SHOULDER_Z_MIN_MM: float = 172.0  # 2 mm above Ø67 mm body top (z = 170 mm)
+HERBICIDE_CRADLE_SHOULDER_Z_MAX_MM: float = 180.0
+HERBICIDE_CRADLE_SHOULDER_BACK_X_MM: float = -26.0  # Relative to bottle axis
+HERBICIDE_CRADLE_CAP_SLOT_HALF_Y_MM: float = 20.0  # 40 mm slot clears Ø34 mm cap & Ø28 mm neck
+
+# Symmetric left/right clamp jaws (pivoted on cradle outer-wall clevis ears)
+HERBICIDE_CLAMP_HINGE_X_REL_MM: float = 29.5  # Clears outer wall inner face (x = 35.0 mm) cleanly
+HERBICIDE_CLAMP_HINGE_Y_MM: float = 44.0
+HERBICIDE_CLAMP_Z_MIN_MM: float = 124.0  # Relative to bottle bottom (strictly >= 110 mm)
+HERBICIDE_CLAMP_Z_MAX_MM: float = 160.0
+HERBICIDE_CLAMP_JAW_THICKNESS_MM: float = 7.0
+HERBICIDE_CLAMP_JAW_TIP_X_REL_MM: float = -16.0  # Wraps 16 mm past bottle center when closed
+HERBICIDE_CLAMP_CLOSED_ANGLE_DEG: float = 0.0
+HERBICIDE_CLAMP_OPEN_ANGLE_DEG: float = 45.0  # Pre-opened at windup, max |y| <= 85 mm
 
 # =============================================================================
 # Mechanism 2 (+/-Y Left & Right): Dual 3-Bottle Neck-Hook Sakura Hands
@@ -230,8 +281,11 @@ class RobotPoseConfig:
 
     Attributes:
         name: Identifier for this pose preset.
-        catapult_angle_deg: Arm elevation angle from +X horizontal (deg).
-            85 deg = near-vertical stowed; 8 deg = forward pickup; 45 deg = throw.
+        herbicide_angle_deg: Swing-arm side-view elevation angle (deg):
+            0 deg = +X forward, +90 deg = +Z upward, +135 deg = stowed,
+            +195 deg = windup, +120 deg = release, -55 deg = floor pickup.
+        herbicide_clamp_open_deg: Symmetric clamp jaw opening angle per side (deg).
+            0 deg = closed (grasping bottle); 45 deg = pre-opened for throw.
         sakura_left_slide_mm: Lateral outward extension of left (+Y) hand [0..150].
         sakura_left_lift_mm: Downward Z travel of left hand from stowed [0..130].
         sakura_right_slide_mm: Lateral outward extension of right (-Y) hand [0..150].
@@ -246,7 +300,8 @@ class RobotPoseConfig:
     """
 
     name: str
-    catapult_angle_deg: float = 85.0
+    herbicide_angle_deg: float = HERBICIDE_STOWED_ANGLE_DEG
+    herbicide_clamp_open_deg: float = HERBICIDE_CLAMP_CLOSED_ANGLE_DEG
     sakura_left_slide_mm: float = 0.0
     sakura_left_lift_mm: float = 0.0
     sakura_right_slide_mm: float = 0.0
@@ -261,7 +316,8 @@ class RobotPoseConfig:
 PRESET_POSES: dict[str, RobotPoseConfig] = {
     "stowed": RobotPoseConfig(
         name="stowed",
-        catapult_angle_deg=85.0,
+        herbicide_angle_deg=HERBICIDE_STOWED_ANGLE_DEG,
+        herbicide_clamp_open_deg=HERBICIDE_CLAMP_CLOSED_ANGLE_DEG,
         sakura_left_slide_mm=0.0,
         sakura_left_lift_mm=0.0,
         sakura_right_slide_mm=0.0,
@@ -274,7 +330,8 @@ PRESET_POSES: dict[str, RobotPoseConfig] = {
     ),
     "sakura_deployed": RobotPoseConfig(
         name="sakura_deployed",
-        catapult_angle_deg=85.0,
+        herbicide_angle_deg=HERBICIDE_STOWED_ANGLE_DEG,
+        herbicide_clamp_open_deg=HERBICIDE_CLAMP_CLOSED_ANGLE_DEG,
         sakura_left_slide_mm=SAKURA_SLIDE_STROKE_MAX_MM,
         sakura_left_lift_mm=110.0,
         sakura_right_slide_mm=SAKURA_SLIDE_STROKE_MAX_MM,
@@ -287,7 +344,8 @@ PRESET_POSES: dict[str, RobotPoseConfig] = {
     ),
     "sakura_partial_release": RobotPoseConfig(
         name="sakura_partial_release",
-        catapult_angle_deg=85.0,
+        herbicide_angle_deg=HERBICIDE_STOWED_ANGLE_DEG,
+        herbicide_clamp_open_deg=HERBICIDE_CLAMP_CLOSED_ANGLE_DEG,
         sakura_left_slide_mm=SAKURA_SLIDE_STROKE_MAX_MM,
         sakura_left_lift_mm=130.0,
         sakura_right_slide_mm=SAKURA_SLIDE_STROKE_MAX_MM,
@@ -300,7 +358,8 @@ PRESET_POSES: dict[str, RobotPoseConfig] = {
     ),
     "dice_deployed": RobotPoseConfig(
         name="dice_deployed",
-        catapult_angle_deg=85.0,
+        herbicide_angle_deg=HERBICIDE_STOWED_ANGLE_DEG,
+        herbicide_clamp_open_deg=HERBICIDE_CLAMP_CLOSED_ANGLE_DEG,
         sakura_left_slide_mm=0.0,
         sakura_left_lift_mm=0.0,
         sakura_right_slide_mm=0.0,
@@ -309,26 +368,29 @@ PRESET_POSES: dict[str, RobotPoseConfig] = {
         dice_lift_mm=95.0,
         dice_wrist_roll_deg=45.0,
     ),
-    "catapult_pickup": RobotPoseConfig(
-        name="catapult_pickup",
-        catapult_angle_deg=8.0,
-        sakura_left_slide_mm=0.0,
-        sakura_left_lift_mm=0.0,
-        sakura_right_slide_mm=0.0,
-        sakura_right_lift_mm=0.0,
-        dice_deploy_angle_deg=90.0,
-        dice_lift_mm=0.0,
-        dice_wrist_roll_deg=0.0,
+    "herbicide_pickup": RobotPoseConfig(
+        name="herbicide_pickup",
+        herbicide_angle_deg=HERBICIDE_PICKUP_ANGLE_DEG,
+        herbicide_clamp_open_deg=HERBICIDE_CLAMP_CLOSED_ANGLE_DEG,
     ),
-    "catapult_throw": RobotPoseConfig(
-        name="catapult_throw",
-        catapult_angle_deg=45.0,
-        sakura_left_slide_mm=0.0,
-        sakura_left_lift_mm=0.0,
-        sakura_right_slide_mm=0.0,
-        sakura_right_lift_mm=0.0,
-        dice_deploy_angle_deg=90.0,
-        dice_lift_mm=0.0,
-        dice_wrist_roll_deg=0.0,
+    "herbicide_windup": RobotPoseConfig(
+        name="herbicide_windup",
+        herbicide_angle_deg=HERBICIDE_WINDUP_ANGLE_DEG,
+        herbicide_clamp_open_deg=HERBICIDE_CLAMP_OPEN_ANGLE_DEG,
+    ),
+    "herbicide_release": RobotPoseConfig(
+        name="herbicide_release",
+        herbicide_angle_deg=HERBICIDE_RELEASE_ANGLE_DEG,
+        herbicide_clamp_open_deg=HERBICIDE_CLAMP_OPEN_ANGLE_DEG,
+    ),
+    "herbicide_front_0": RobotPoseConfig(
+        name="herbicide_front_0",
+        herbicide_angle_deg=0.0,
+        herbicide_clamp_open_deg=HERBICIDE_CLAMP_OPEN_ANGLE_DEG,
+    ),
+    "herbicide_top_90": RobotPoseConfig(
+        name="herbicide_top_90",
+        herbicide_angle_deg=90.0,
+        herbicide_clamp_open_deg=HERBICIDE_CLAMP_OPEN_ANGLE_DEG,
     ),
 }
