@@ -21,6 +21,7 @@ from cad.assembly import (
     BoundingBoxMM,
     MassProperties,
     RobotAssembly,
+    build_herbicide_bottle_solid,
     build_robot_assembly,
     compute_link_mass_properties,
     compute_lower_tier_xy_bbox,
@@ -416,11 +417,121 @@ def export_orthographic_svg(
     return svg_path
 
 
+def _sample_edge_xz(edge: b3d.Edge, samples: int = 10) -> list[tuple[float, float]]:
+    """Sample points along a build123d Edge and project to (X, Z) mm coordinates."""
+    if edge.geom_type == b3d.GeomType.LINE:
+        v0, v1 = edge.start_point(), edge.end_point()
+        return [(float(v0.X), float(v0.Z)), (float(v1.X), float(v1.Z))]
+    pts: list[tuple[float, float]] = []
+    for i in range(samples + 1):
+        p = edge.position_at(i / samples)
+        pts.append((float(p.X), float(p.Z)))
+    return pts
+
+
+def export_herbicide_side_svg(
+    assembly: RobotAssembly,
+    svg_path: Path,
+    title: str | None = None,
+) -> Path:
+    """Render an exact X-Z side-view projection of the robot with seated 3-tier herbicide bottle."""
+    svg_path.parent.mkdir(parents=True, exist_ok=True)
+    bottle = build_herbicide_bottle_solid(assembly.pose.herbicide_angle_deg)
+
+    # Viewport covering X in [-320, +480] mm (800 mm), Z in [-30, +690] mm (720 mm)
+    width, height = 900, 780
+    margin_x, margin_y = 60.0, 80.0
+    plot_w, plot_h = 780.0, 620.0
+    x_min, x_max = -320.0, 480.0
+    z_min, z_max = -30.0, 690.0
+    scale = min(plot_w / (x_max - x_min), plot_h / (z_max - z_min))
+
+    def map_xz(x: float, z: float) -> tuple[float, float]:
+        return margin_x + (x - x_min) * scale, margin_y + (z_max - z) * scale
+
+    header = title or f"Herbicide Mechanism Side View (X-Z) — {assembly.pose.name}"
+    subtitle = (
+        f"Elevation: {assembly.pose.herbicide_angle_deg:+.1f} deg | "
+        f"Clamp open: {assembly.pose.herbicide_clamp_open_deg:.1f} deg | "
+        f"Neck-hook U-groove: 30 mm slot (z=186..194 mm)"
+    )
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+        '<rect width="100%" height="100%" fill="#f8fafc"/>',
+        f'<text x="30" y="34" font-family="monospace" font-size="17" font-weight="bold" fill="#0f172a">{saxutils.escape(header)}</text>',
+        f'<text x="30" y="56" font-family="monospace" font-size="12" fill="#334155">{saxutils.escape(subtitle)}</text>',
+        f'<rect x="{margin_x:.1f}" y="{margin_y:.1f}" width="{(x_max - x_min) * scale:.1f}" '
+        f'height="{(z_max - z_min) * scale:.1f}" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>',
+    ]
+
+    # Floor (z = 0) and lower-tier boundary (z = 110 mm)
+    fx0, fy0 = map_xz(x_min, 0.0)
+    fx1, _ = map_xz(x_max, 0.0)
+    lines.append(f'<line x1="{fx0:.1f}" y1="{fy0:.1f}" x2="{fx1:.1f}" y2="{fy0:.1f}" stroke="#0f172a" stroke-width="1.6"/>')
+    _, ty = map_xz(0.0, spec.LOWER_TIER_Z_MAX_MM)
+    lines.append(
+        f'<line x1="{fx0:.1f}" y1="{ty:.1f}" x2="{fx1:.1f}" y2="{ty:.1f}" '
+        f'stroke="#3b82f6" stroke-width="1.1" stroke-dasharray="5,4"/>'
+    )
+
+    # Render non-herbicide robot parts lightly as context, then herbicide mechanism, then 3-tier bottle
+    def _emit_wireframe(shape: b3d.Shape, stroke: str, stroke_width: float, opacity: float) -> None:
+        for edge in shape.edges():
+            pts = _sample_edge_xz(edge)
+            if len(pts) < 2:
+                continue
+            coords = " ".join(f"{map_xz(px, pz)[0]:.1f},{map_xz(px, pz)[1]:.1f}" for px, pz in pts)
+            lines.append(
+                f'<polyline points="{coords}" fill="none" stroke="{stroke}" '
+                f'stroke-width="{stroke_width:.2f}" stroke-opacity="{opacity:.2f}"/>'
+            )
+
+    for part in assembly.parts:
+        if part.group == "herbicide":
+            continue
+        _emit_wireframe(part.shape, "#94a3b8", 0.7, 0.45)
+
+    herbicide_styles = {
+        "herbicide_mount_tower": ("#475569", 1.1, 0.85),
+        "herbicide_mount_bearings": ("#64748b", 1.0, 0.85),
+        "herbicide_swing_motor": ("#334155", 1.1, 0.90),
+        "herbicide_swing_arm": ("#c2410c", 1.4, 0.95),
+        "herbicide_cradle": ("#ea580c", 1.7, 1.00),
+        "herbicide_clamp_servo": ("#475569", 1.0, 0.85),
+        "herbicide_clamp_left": ("#d97706", 1.5, 0.95),
+        "herbicide_clamp_right": ("#f59e0b", 1.3, 0.90),
+    }
+    for part in assembly.parts_by_group("herbicide"):
+        stroke, sw, op = herbicide_styles.get(part.name, ("#ea580c", 1.3, 0.95))
+        _emit_wireframe(part.shape, stroke, sw, op)
+
+    # Seated 3-tier herbicide bottle highlighted in cyan/teal
+    _emit_wireframe(bottle, "#0284c7", 1.8, 1.0)
+
+    # Swing pivot marker
+    px_svg, pz_svg = map_xz(spec.HERBICIDE_PIVOT_X_MM, spec.HERBICIDE_PIVOT_Z_MM)
+    lines.append(f'<circle cx="{px_svg:.1f}" cy="{pz_svg:.1f}" r="5" fill="#ef4444" stroke="#0f172a" stroke-width="1.2"/>')
+
+    # Legend
+    lines.append(
+        f'<text x="60" y="{height - 32}" font-family="monospace" font-size="11" fill="#334155">'
+        "Orange: Swing Arm &amp; Neck-Hook Cradle | Amber: Clamp Jaws | "
+        "Blue: 3-Tier Herbicide Bottle | Red Dot: Swing Pivot (200, 400) | Dashed Blue: z=110 mm"
+        "</text>"
+    )
+    lines.append("</svg>")
+    svg_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return svg_path
+
+
 def export_all(output_dir: Path) -> dict[str, Path]:
     """Run full CAD export pipeline: STL meshes, STEP assemblies, inertial YAML/Xacro, SVGs."""
     output_dir.mkdir(parents=True, exist_ok=True)
     stowed = build_robot_assembly("stowed")
     deployed = build_robot_assembly(DEPLOYED_OVERVIEW_POSE)
+    pickup = build_robot_assembly("herbicide_pickup")
+    windup = build_robot_assembly("herbicide_windup")
 
     outputs: dict[str, Path] = {}
     stl_map = export_stl_meshes(stowed, output_dir / "meshes")
@@ -439,6 +550,16 @@ def export_all(output_dir: Path) -> dict[str, Path]:
     )
     outputs["svg_deployed"] = export_orthographic_svg(
         deployed, output_dir / "orthographic_deployed.svg", title="Harurobo 2027 CAD — Deployed (All 3 Mechanisms <= 1000 mm)"
+    )
+    outputs["svg_herbicide_pickup"] = export_herbicide_side_svg(
+        pickup,
+        output_dir / "herbicide_pickup_with_bottle.svg",
+        title="Herbicide Pickup (Clamp Closed) with Seated 3-Tier Bottle",
+    )
+    outputs["svg_herbicide_windup"] = export_herbicide_side_svg(
+        windup,
+        output_dir / "herbicide_windup_with_bottle.svg",
+        title="Herbicide Windup (Clamp Pre-Opened) with Seated 3-Tier Bottle",
     )
     return outputs
 

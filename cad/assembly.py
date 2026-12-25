@@ -426,11 +426,14 @@ def _arm_local_to_world(shape: b3d.Shape, elevation_deg: float) -> b3d.Shape:
 
 def build_herbicide_bottle_solid(
     elevation_deg: float = spec.HERBICIDE_PICKUP_ANGLE_DEG,
+    tangent_release_mm: float = 0.0,
 ) -> b3d.Shape:
-    """Build the 3-tier 500 ml herbicide bottle solid seated in the L-cradle at `elevation_deg`.
+    """Build the 3-tier 500 ml herbicide bottle solid seated in the cradle at `elevation_deg`.
 
-    At `elevation_deg == HERBICIDE_PICKUP_ANGLE_DEG`, the bottle stands strictly upright
-    with its base on the floor plane (z = 0 mm).
+    At `elevation_deg == HERBICIDE_PICKUP_ANGLE_DEG` and `tangent_release_mm == 0`,
+    the bottle stands strictly upright with its base on the floor plane (z = 0 mm).
+    Positive `tangent_release_mm` translates the bottle out along the open release
+    direction (-X in the bottle frame) to verify interference-free exit.
     """
     body_r = spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM / 2.0
     body_h = spec.HERBICIDE_BOTTLE_BODY_HEIGHT_MM
@@ -439,16 +442,42 @@ def build_herbicide_bottle_solid(
     cap_r = spec.HERBICIDE_BOTTLE_CAP_DIAMETER_MM / 2.0
     cap_h = spec.HERBICIDE_BOTTLE_CAP_HEIGHT_MM
 
-    body = b3d.Cylinder(radius=body_r, height=body_h).move(b3d.Location((0.0, 0.0, body_h / 2.0)))
+    body = b3d.Cylinder(radius=body_r, height=body_h).move(
+        b3d.Location((-tangent_release_mm, 0.0, body_h / 2.0))
+    )
     neck = b3d.Cylinder(radius=neck_r, height=neck_h).move(
-        b3d.Location((0.0, 0.0, body_h + neck_h / 2.0))
+        b3d.Location((-tangent_release_mm, 0.0, body_h + neck_h / 2.0))
     )
     cap = b3d.Cylinder(radius=cap_r, height=cap_h).move(
-        b3d.Location((0.0, 0.0, body_h + neck_h + cap_h / 2.0))
+        b3d.Location((-tangent_release_mm, 0.0, body_h + neck_h + cap_h / 2.0))
     )
     bottle_upright = _fuse_all([body, neck, cap])
     bottle_arm = _bottle_frame_to_arm_local(bottle_upright)
     return _arm_local_to_world(bottle_arm, elevation_deg)
+
+
+def compute_herbicide_neck_hook_cap_overlap_mm2(
+    cradle_shape: b3d.Shape,
+    elevation_deg: float = spec.HERBICIDE_PICKUP_ANGLE_DEG,
+) -> float:
+    """Compute projected overlap area (mm^2) between the neck-hook U-groove and Ø34 mm cap.
+
+    Projects the Ø34 mm cap cylinder along the bottle axis across the neck-hook plate
+    thickness (z = 186..194 mm) and divides the exact 3D Boolean intersection volume
+    by the plate thickness. Positive area proves centrifugal retention against pull-out.
+    """
+    z0 = spec.HERBICIDE_CRADLE_NECK_HOOK_Z_MIN_MM
+    z1 = spec.HERBICIDE_CRADLE_NECK_HOOK_Z_MAX_MM
+    thickness = z1 - z0
+    if thickness <= 0.0:
+        return 0.0
+    cap_prism_bottle = b3d.Cylinder(
+        radius=spec.HERBICIDE_BOTTLE_CAP_DIAMETER_MM / 2.0,
+        height=thickness,
+    ).move(b3d.Location((0.0, 0.0, 0.5 * (z0 + z1))))
+    cap_prism_world = _arm_local_to_world(_bottle_frame_to_arm_local(cap_prism_bottle), elevation_deg)
+    vol = compute_shape_intersection_volume_mm3(cradle_shape, cap_prism_world)
+    return vol / thickness
 
 
 def transform_shape_to_link_frame(
@@ -564,34 +593,36 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
     t_wall = spec.HERBICIDE_CRADLE_WALL_THICKNESS_MM  # 8.0 mm
     half_y = spec.HERBICIDE_CRADLE_HALF_WIDTH_Y_MM  # 39.0 mm
     z_wall_min = spec.HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM  # 118.0 mm
-    z_wall_max = spec.HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM  # 180.0 mm
-    z_sh_min = spec.HERBICIDE_CRADLE_SHOULDER_Z_MIN_MM  # 172.0 mm
-    z_sh_max = spec.HERBICIDE_CRADLE_SHOULDER_Z_MAX_MM  # 180.0 mm
+    z_wall_max = spec.HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM  # 194.0 mm
+    z_hook_min = spec.HERBICIDE_CRADLE_NECK_HOOK_Z_MIN_MM  # 186.0 mm
+    z_hook_max = spec.HERBICIDE_CRADLE_NECK_HOOK_Z_MAX_MM  # 194.0 mm
 
-    # Outer centrifugal wall (+X side of bottle body)
+    # Rear acceleration push wall (+X side of bottle body, extends up to neck-hook top)
     outer_wall = _box_from_bounds(r_clear, r_clear + t_wall, -half_y, half_y, z_wall_min, z_wall_max)
-    # Shoulder / acceleration push wall (+Z side of bottle shoulder) with U-slot for neck & cap
-    shoulder_raw = _box_from_bounds(
-        spec.HERBICIDE_CRADLE_SHOULDER_BACK_X_MM,
+    # 30 mm neck-hook U-groove (z = 186..194 mm): clears Ø28 mm neck by 1 mm/side, hooks Ø34 mm cap
+    # by 2 mm/side against centrifugal pull-out, and opens cleanly toward -X (tangent-forward release).
+    hook_outer_y = spec.HERBICIDE_CRADLE_NECK_HOOK_OUTER_HALF_Y_MM  # 28.0 mm
+    neck_slot_r = spec.HERBICIDE_CRADLE_NECK_SLOT_HALF_Y_MM  # 15.0 mm (30 mm width)
+    neck_hook_raw = _box_from_bounds(
+        spec.HERBICIDE_CRADLE_NECK_HOOK_BACK_X_MM,
         r_clear + t_wall,
-        -half_y,
-        half_y,
-        z_sh_min,
-        z_sh_max,
+        -hook_outer_y,
+        hook_outer_y,
+        z_hook_min,
+        z_hook_max,
     )
-    cap_slot_r = spec.HERBICIDE_CRADLE_CAP_SLOT_HALF_Y_MM  # 20.0 mm (> Ø34/2 = 17 mm)
-    cap_slot_cyl = b3d.Cylinder(radius=cap_slot_r, height=z_sh_max - z_sh_min + 4.0).move(
-        b3d.Location((0.0, 0.0, 0.5 * (z_sh_min + z_sh_max)))
+    neck_slot_cyl = b3d.Cylinder(radius=neck_slot_r, height=z_hook_max - z_hook_min + 4.0).move(
+        b3d.Location((0.0, 0.0, 0.5 * (z_hook_min + z_hook_max)))
     )
-    cap_slot_open = _box_from_bounds(
-        spec.HERBICIDE_CRADLE_SHOULDER_BACK_X_MM - 5.0,
+    neck_slot_open = _box_from_bounds(
+        spec.HERBICIDE_CRADLE_NECK_HOOK_BACK_X_MM - 5.0,
         0.0,
-        -cap_slot_r,
-        cap_slot_r,
-        z_sh_min - 2.0,
-        z_sh_max + 2.0,
+        -neck_slot_r,
+        neck_slot_r,
+        z_hook_min - 2.0,
+        z_hook_max + 2.0,
     )
-    shoulder_wall = shoulder_raw.cut(cap_slot_cyl).cut(cap_slot_open)
+    neck_hook_wall = neck_hook_raw.cut(neck_slot_cyl).cut(neck_slot_open)
 
     # Upper & lower hinge clevis ears on left/right of outer wall (clear clamp Z = 124..160)
     hinge_x = spec.HERBICIDE_CLAMP_HINGE_X_REL_MM  # 29.5 mm (clears outer wall x = 35.0 mm)
@@ -606,7 +637,7 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
             _box_from_bounds(hinge_x - 5.0, r_clear + t_wall, ey0, ey1, spec.HERBICIDE_CLAMP_Z_MAX_MM + 1.0, spec.HERBICIDE_CLAMP_Z_MAX_MM + 6.0)
         )
 
-    cradle_bottle = _fuse_all([outer_wall, shoulder_wall, *ear_shapes])
+    cradle_bottle = _fuse_all([outer_wall, neck_hook_wall, *ear_shapes])
     cradle_arm_raw = _bottle_frame_to_arm_local(cradle_bottle)
 
     # Lumped clamp servo mounted on back of cradle outer wall (centered between twin arm bars)
