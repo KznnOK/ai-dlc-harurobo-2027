@@ -379,100 +379,395 @@ def _build_upper_frame() -> PartItem:
     )
 
 
-def _build_catapult(pose: spec.RobotPoseConfig) -> list[PartItem]:
-    """Build +X front-center herbicide bottle throwing catapult.
-
-    Splits hollow aluminum structure (mount + arm) and 3D-printed resin
-    side-entry C-holder (both mapped to `catapult_link`).
-    """
-    px = spec.CATAPULT_PIVOT_X_MM
-    py = spec.CATAPULT_PIVOT_Y_MM
-    pz = spec.CATAPULT_PIVOT_Z_MM
-
-    # Fixed mount base on upper deck (x = 55..165, y = -60..60, z = 138..198)
-    base_plate = _box_from_bounds(
-        px - spec.CATAPULT_MOUNT_WIDTH_X_MM / 2.0,
-        px + spec.CATAPULT_MOUNT_WIDTH_X_MM / 2.0,
-        -spec.CATAPULT_MOUNT_WIDTH_Y_MM / 2.0,
-        spec.CATAPULT_MOUNT_WIDTH_Y_MM / 2.0,
-        spec.CATAPULT_MOUNT_BASE_Z_MM,
-        spec.CATAPULT_MOUNT_BASE_Z_MM + 12.0,
-    )
-    # Left & right pivot cheek brackets (clear of arm width 28 mm -> y = +/- 26..44)
-    cheek_l = _box_from_bounds(
-        px - 28.0, px + 28.0, 26.0, 44.0, spec.CATAPULT_MOUNT_BASE_Z_MM + 12.0, pz + 18.0
-    )
-    cheek_r = _box_from_bounds(
-        px - 28.0, px + 28.0, -44.0, -26.0, spec.CATAPULT_MOUNT_BASE_Z_MM + 12.0, pz + 18.0
-    )
-    mount = _fuse_all([base_plate, cheek_l, cheek_r])
-
-    # Rotating aluminum arm built in local frame where arm points along +X from origin
-    arm_len = spec.CATAPULT_ARM_LENGTH_MM
-    arm_bar = _box_from_bounds(
-        -12.0,
-        arm_len,
-        -spec.CATAPULT_ARM_WIDTH_Y_MM / 2.0,
-        spec.CATAPULT_ARM_WIDTH_Y_MM / 2.0,
-        -spec.CATAPULT_ARM_DEPTH_MM / 2.0,
-        spec.CATAPULT_ARM_DEPTH_MM / 2.0,
+def herbicide_bottle_hold_z_mm() -> float:
+    """Return Z height (mm) on an upright floor bottle aligned with arm radius R at pickup."""
+    return spec.HERBICIDE_PIVOT_Z_MM + spec.HERBICIDE_ARM_RADIUS_MM * math.sin(
+        math.radians(spec.HERBICIDE_PICKUP_ANGLE_DEG)
     )
 
-    # 3D-printed side-entry C-holder at arm tip (bottle axis perpendicular to arm, open on +Y side)
-    r_in = spec.CATAPULT_HOLDER_INNER_RADIUS_MM
-    r_out = spec.CATAPULT_HOLDER_OUTER_RADIUS_MM
-    h_cyl = spec.CATAPULT_HOLDER_HEIGHT_MM
-    holder_cx = arm_len - 25.0
-    holder_cz = spec.CATAPULT_ARM_DEPTH_MM / 2.0 + r_out - 4.0
 
-    outer_cyl = b3d.Cylinder(radius=r_out, height=h_cyl).rotate(b3d.Axis.Y, 90.0)
-    inner_cyl = b3d.Cylinder(radius=r_in, height=h_cyl + 4.0).rotate(b3d.Axis.Y, 90.0)
-    # Cut side-entry slot along +Y so bottle slides in laterally
-    slot = _box_from_bounds(-h_cyl, h_cyl, 0.0, r_out + 10.0, -r_in * 0.85, r_in * 0.85)
-    c_ring = outer_cyl.cut(inner_cyl).cut(slot)
+def herbicide_clamp_hinge_arm_local(side: str = "left") -> tuple[float, float, float]:
+    """Return clamp jaw hinge position (x, y, z) in `herbicide_arm_link` local frame (mm)."""
+    if side not in ("left", "right"):
+        raise ValueError(f"side must be 'left' or 'right', got {side!r}")
+    sign = 1.0 if side == "left" else -1.0
+    theta_p = math.radians(spec.HERBICIDE_PICKUP_ANGLE_DEG)
+    dx = spec.HERBICIDE_CLAMP_HINGE_X_REL_MM
+    z_mid = 0.5 * (spec.HERBICIDE_CLAMP_Z_MIN_MM + spec.HERBICIDE_CLAMP_Z_MAX_MM)
+    dz = z_mid - herbicide_bottle_hold_z_mm()
+    # Bottle-frame to arm-local rotation is R_y(+theta_p):
+    #   u = R + dx*cos(theta_p) + dz*sin(theta_p)
+    #   w = -dx*sin(theta_p) + dz*cos(theta_p)
+    hx = spec.HERBICIDE_ARM_RADIUS_MM + dx * math.cos(theta_p) + dz * math.sin(theta_p)
+    hy = sign * spec.HERBICIDE_CLAMP_HINGE_Y_MM
+    hz = -dx * math.sin(theta_p) + dz * math.cos(theta_p)
+    return (hx, hy, hz)
 
-    # Bottom support plate on the -X face of the C-holder
-    bottom_cap = (
-        b3d.Cylinder(radius=r_out, height=spec.CATAPULT_HOLDER_BOTTOM_THICKNESS_MM)
-        .rotate(b3d.Axis.Y, 90.0)
-        .move(
-            b3d.Location(
-                (-h_cyl / 2.0 - spec.CATAPULT_HOLDER_BOTTOM_THICKNESS_MM / 2.0, 0.0, 0.0)
-            )
+
+def _bottle_frame_to_arm_local(shape: b3d.Shape) -> b3d.Shape:
+    """Transform a shape from upright bottle frame (origin at floor bottle center) to arm local."""
+    z_hold = herbicide_bottle_hold_z_mm()
+    return (
+        shape.move(b3d.Location((0.0, 0.0, -z_hold)))
+        .rotate(b3d.Axis.Y, spec.HERBICIDE_PICKUP_ANGLE_DEG)
+        .move(b3d.Location((spec.HERBICIDE_ARM_RADIUS_MM, 0.0, 0.0)))
+    )
+
+
+def _arm_local_to_world(shape: b3d.Shape, elevation_deg: float) -> b3d.Shape:
+    """Transform a shape from `herbicide_arm_link` local frame to robot world frame."""
+    # Right-hand rule around +Y: rotating by -elevation_deg lifts +X toward +Z.
+    return shape.rotate(b3d.Axis.Y, -elevation_deg).move(
+        b3d.Location(
+            (spec.HERBICIDE_PIVOT_X_MM, spec.HERBICIDE_PIVOT_Y_MM, spec.HERBICIDE_PIVOT_Z_MM)
         )
     )
-    # Trim holder against arm_bar so the two separate material solids mate cleanly with 0 mm^3 overlap
-    c_holder_local = c_ring.fuse(bottom_cap).move(b3d.Location((holder_cx, 0.0, holder_cz))).cut(
-        arm_bar
+
+
+def build_herbicide_bottle_solid(
+    elevation_deg: float = spec.HERBICIDE_PICKUP_ANGLE_DEG,
+) -> b3d.Shape:
+    """Build the 3-tier 500 ml herbicide bottle solid seated in the L-cradle at `elevation_deg`.
+
+    At `elevation_deg == HERBICIDE_PICKUP_ANGLE_DEG`, the bottle stands strictly upright
+    with its base on the floor plane (z = 0 mm).
+    """
+    body_r = spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM / 2.0
+    body_h = spec.HERBICIDE_BOTTLE_BODY_HEIGHT_MM
+    neck_r = spec.HERBICIDE_BOTTLE_NECK_DIAMETER_MM / 2.0
+    neck_h = spec.HERBICIDE_BOTTLE_NECK_HEIGHT_MM
+    cap_r = spec.HERBICIDE_BOTTLE_CAP_DIAMETER_MM / 2.0
+    cap_h = spec.HERBICIDE_BOTTLE_CAP_HEIGHT_MM
+
+    body = b3d.Cylinder(radius=body_r, height=body_h).move(b3d.Location((0.0, 0.0, body_h / 2.0)))
+    neck = b3d.Cylinder(radius=neck_r, height=neck_h).move(
+        b3d.Location((0.0, 0.0, body_h + neck_h / 2.0))
+    )
+    cap = b3d.Cylinder(radius=cap_r, height=cap_h).move(
+        b3d.Location((0.0, 0.0, body_h + neck_h + cap_h / 2.0))
+    )
+    bottle_upright = _fuse_all([body, neck, cap])
+    bottle_arm = _bottle_frame_to_arm_local(bottle_upright)
+    return _arm_local_to_world(bottle_arm, elevation_deg)
+
+
+def transform_shape_to_link_frame(
+    shape: b3d.Shape,
+    urdf_link: str,
+    pose: spec.RobotPoseConfig,
+) -> b3d.Shape:
+    """Transform a world-frame part shape into its URDF link local coordinate frame.
+
+    Fixed and prismatic links use the robot body frame directly. Revolute links of the
+    herbicide mechanism are expressed in their joint-centered local frames so URDF
+    revolute joints rotate cleanly about their physical pivot axes.
+    """
+    if urdf_link == "herbicide_arm_link":
+        return shape.move(
+            b3d.Location(
+                (-spec.HERBICIDE_PIVOT_X_MM, -spec.HERBICIDE_PIVOT_Y_MM, -spec.HERBICIDE_PIVOT_Z_MM)
+            )
+        ).rotate(b3d.Axis.Y, pose.herbicide_angle_deg)
+
+    if urdf_link in ("herbicide_clamp_left_link", "herbicide_clamp_right_link"):
+        side = "left" if urdf_link.endswith("_left_link") else "right"
+        arm_shape = transform_shape_to_link_frame(shape, "herbicide_arm_link", pose)
+        hx, hy, hz = herbicide_clamp_hinge_arm_local(side)
+        # Inverse of R_y(+theta_p) followed by Z-axis jaw opening rotation
+        local = (
+            arm_shape.move(b3d.Location((-hx, -hy, -hz)))
+            .rotate(b3d.Axis.Y, -spec.HERBICIDE_PICKUP_ANGLE_DEG)
+        )
+        if pose.herbicide_clamp_open_deg != 0.0:
+            sign = 1.0 if side == "left" else -1.0
+            local = local.rotate(b3d.Axis.Z, sign * pose.herbicide_clamp_open_deg)
+        return local
+
+    return shape
+
+
+def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
+    """Build +X front-center 2-axis herbicide overhand swing-arm + L-cradle + clamp jaws.
+
+    Kinematic chain (zero floating parts):
+    1. `herbicide_mount_link` (fixed on upper deck): hollow-aluminum support tower,
+       3D-printed bearing housings, and lumped swing drive motor + gearbox.
+    2. `herbicide_arm_link` (revolute about +Y at pivot): twin hollow-aluminum arm bars
+       straddling the bottle cap (clear of Ø34 mm cap), 3D-printed L-cradle pocket
+       (outer centrifugal wall + slotted shoulder push wall, open on release side),
+       and lumped clamp servo.
+    3. `herbicide_clamp_left_link` / `herbicide_clamp_right_link` (symmetric revolute jaws):
+       3D-printed clamp fingers pivoted on the cradle ears (closed at pickup, pre-opened at windup).
+    """
+    px = spec.HERBICIDE_PIVOT_X_MM
+    pz = spec.HERBICIDE_PIVOT_Z_MM
+    z_base = spec.HERBICIDE_MOUNT_BASE_Z_MM  # 138 mm (flush on upper deck)
+
+    # 1. Fixed support tower mounted on upper deck (+X perimeter & central cross beam)
+    base_plate = _box_from_bounds(
+        spec.HERBICIDE_MOUNT_X_MIN_MM,
+        spec.HERBICIDE_MOUNT_X_MAX_MM,
+        -spec.HERBICIDE_MOUNT_Y_HALF_MM,
+        spec.HERBICIDE_MOUNT_Y_HALF_MM,
+        z_base,
+        z_base + 12.0,
+    )
+    cheek_l = _box_from_bounds(
+        px - 18.0,
+        px + 18.0,
+        spec.HERBICIDE_CHEEK_Y_INNER_MM,
+        spec.HERBICIDE_CHEEK_Y_OUTER_MM,
+        z_base + 12.0,
+        pz + 20.0,
+    )
+    cheek_r = _box_from_bounds(
+        px - 18.0,
+        px + 18.0,
+        -spec.HERBICIDE_CHEEK_Y_OUTER_MM,
+        -spec.HERBICIDE_CHEEK_Y_INNER_MM,
+        z_base + 12.0,
+        pz + 20.0,
+    )
+    lower_brace = _box_from_bounds(
+        px - 16.0,
+        px + 16.0,
+        -spec.HERBICIDE_CHEEK_Y_INNER_MM,
+        spec.HERBICIDE_CHEEK_Y_INNER_MM,
+        z_base + 12.0,
+        z_base + 48.0,
+    )
+    mount_tower = _fuse_all([base_plate, cheek_l, cheek_r, lower_brace])
+
+    # 3D-printed bearing housings on outer faces of pivot cheeks (|y| = 58..68 mm)
+    bearing_l = (
+        b3d.Cylinder(radius=16.0, height=10.0)
+        .rotate(b3d.Axis.X, 90.0)
+        .move(b3d.Location((px, spec.HERBICIDE_CHEEK_Y_OUTER_MM + 5.0, pz)))
+    )
+    bearing_r = (
+        b3d.Cylinder(radius=16.0, height=10.0)
+        .rotate(b3d.Axis.X, 90.0)
+        .move(b3d.Location((px, -(spec.HERBICIDE_CHEEK_Y_OUTER_MM + 5.0), pz)))
+    )
+    mount_bearings = b3d.Compound(children=[bearing_l, bearing_r])
+
+    # Lumped swing drive motor + gearbox nestled cleanly between cheeks below arm sweep
+    swing_motor = (
+        b3d.Cylinder(radius=24.0, height=76.0)
+        .rotate(b3d.Axis.X, 90.0)
+        .move(b3d.Location((px, 0.0, z_base + 78.0)))
     )
 
-    # Rotate arm & holder in X-Z plane by -catapult_angle_deg about Y axis:
-    # +90 deg elevation => +X rotates to +Z (right-hand rule around +Y sends +X to -Z)
-    arm_world = arm_bar.rotate(b3d.Axis.Y, -pose.catapult_angle_deg).move(
-        b3d.Location((px, py, pz))
+    # 2a. L-cradle built in upright bottle frame (origin = floor bottle center)
+    r_body = spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM / 2.0  # 33.5 mm
+    r_clear = r_body + spec.HERBICIDE_CRADLE_CLEARANCE_MM  # 35.0 mm
+    t_wall = spec.HERBICIDE_CRADLE_WALL_THICKNESS_MM  # 8.0 mm
+    half_y = spec.HERBICIDE_CRADLE_HALF_WIDTH_Y_MM  # 39.0 mm
+    z_wall_min = spec.HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM  # 118.0 mm
+    z_wall_max = spec.HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM  # 180.0 mm
+    z_sh_min = spec.HERBICIDE_CRADLE_SHOULDER_Z_MIN_MM  # 172.0 mm
+    z_sh_max = spec.HERBICIDE_CRADLE_SHOULDER_Z_MAX_MM  # 180.0 mm
+
+    # Outer centrifugal wall (+X side of bottle body)
+    outer_wall = _box_from_bounds(r_clear, r_clear + t_wall, -half_y, half_y, z_wall_min, z_wall_max)
+    # Shoulder / acceleration push wall (+Z side of bottle shoulder) with U-slot for neck & cap
+    shoulder_raw = _box_from_bounds(
+        spec.HERBICIDE_CRADLE_SHOULDER_BACK_X_MM,
+        r_clear + t_wall,
+        -half_y,
+        half_y,
+        z_sh_min,
+        z_sh_max,
     )
-    holder_world = c_holder_local.rotate(b3d.Axis.Y, -pose.catapult_angle_deg).move(
-        b3d.Location((px, py, pz))
+    cap_slot_r = spec.HERBICIDE_CRADLE_CAP_SLOT_HALF_Y_MM  # 20.0 mm (> Ø34/2 = 17 mm)
+    cap_slot_cyl = b3d.Cylinder(radius=cap_slot_r, height=z_sh_max - z_sh_min + 4.0).move(
+        b3d.Location((0.0, 0.0, 0.5 * (z_sh_min + z_sh_max)))
+    )
+    cap_slot_open = _box_from_bounds(
+        spec.HERBICIDE_CRADLE_SHOULDER_BACK_X_MM - 5.0,
+        0.0,
+        -cap_slot_r,
+        cap_slot_r,
+        z_sh_min - 2.0,
+        z_sh_max + 2.0,
+    )
+    shoulder_wall = shoulder_raw.cut(cap_slot_cyl).cut(cap_slot_open)
+
+    # Upper & lower hinge clevis ears on left/right of outer wall (clear clamp Z = 124..160)
+    hinge_x = spec.HERBICIDE_CLAMP_HINGE_X_REL_MM  # 29.5 mm (clears outer wall x = 35.0 mm)
+    hinge_y = spec.HERBICIDE_CLAMP_HINGE_Y_MM  # 44.0 mm
+    ear_shapes: list[b3d.Shape] = []
+    for sign in (-1.0, 1.0):
+        ey0, ey1 = _y_bounds(sign, half_y - 2.0, hinge_y + 5.0)
+        ear_shapes.append(
+            _box_from_bounds(hinge_x - 5.0, r_clear + t_wall, ey0, ey1, z_wall_min, spec.HERBICIDE_CLAMP_Z_MIN_MM - 1.0)
+        )
+        ear_shapes.append(
+            _box_from_bounds(hinge_x - 5.0, r_clear + t_wall, ey0, ey1, spec.HERBICIDE_CLAMP_Z_MAX_MM + 1.0, spec.HERBICIDE_CLAMP_Z_MAX_MM + 6.0)
+        )
+
+    cradle_bottle = _fuse_all([outer_wall, shoulder_wall, *ear_shapes])
+    cradle_arm_raw = _bottle_frame_to_arm_local(cradle_bottle)
+
+    # Lumped clamp servo mounted on back of cradle outer wall (centered between twin arm bars)
+    servo_bottle = _box_from_bounds(
+        r_clear + t_wall + 1.0,
+        r_clear + t_wall + 19.0,
+        -18.0,
+        18.0,
+        130.0,
+        162.0,
+    )
+    servo_arm = _bottle_frame_to_arm_local(servo_bottle)
+
+    # 2b. Twin hollow-aluminum arm bars (straddling bottle cap, connected to cradle outer wall)
+    y_bar_in = spec.HERBICIDE_ARM_BAR_Y_INNER_MM  # 23.0 mm
+    y_bar_out = spec.HERBICIDE_ARM_BAR_Y_OUTER_MM  # 35.0 mm
+    bar_h = spec.HERBICIDE_ARM_BAR_HEIGHT_MM  # 16.0 mm
+
+    # Pivot hub spanning between left/right cheeks (|y| <= 42 mm < cheek inner 44 mm)
+    pivot_hub = (
+        b3d.Cylinder(radius=12.0, height=84.0)
+        .rotate(b3d.Axis.X, 90.0)
+    )
+    # Offset riser near hub so twin bars travel along w = +30..+46 mm (above bottle cap!)
+    # Check cradle outer-wall anchor point in arm-local coordinates:
+    theta_p = math.radians(spec.HERBICIDE_PICKUP_ANGLE_DEG)
+    anchor_dx = r_clear + t_wall - 2.0  # 41.0 mm (embeds cleanly into outer wall, trimmed below)
+    anchor_dz = 166.0 - herbicide_bottle_hold_z_mm()
+    anchor_u = spec.HERBICIDE_ARM_RADIUS_MM + anchor_dx * math.cos(theta_p) + anchor_dz * math.sin(theta_p)
+    anchor_w = -anchor_dx * math.sin(theta_p) + anchor_dz * math.cos(theta_p)
+    w_bar_min = anchor_w - bar_h / 2.0
+    w_bar_max = anchor_w + bar_h / 2.0
+
+    arm_solids: list[b3d.Shape] = [pivot_hub]
+    for sign in (-1.0, 1.0):
+        by0, by1 = _y_bounds(sign, y_bar_in, y_bar_out)
+        # Short vertical riser from pivot hub (u = -8..+10, w = 0..w_bar_max)
+        riser = _box_from_bounds(-8.0, 10.0, by0, by1, 0.0, w_bar_max)
+        # Main longitudinal bar running out to cradle outer wall (clear of Ø34 mm bottle cap)
+        beam = _box_from_bounds(0.0, anchor_u + 4.0, by0, by1, w_bar_min, w_bar_max)
+        arm_solids.extend([riser, beam])
+
+    # Cross tie behind bottle cap near hub (u = 8..22, clears bottle completely)
+    cross_tie = _box_from_bounds(8.0, 22.0, -y_bar_in, y_bar_in, w_bar_min, w_bar_max)
+    arm_solids.append(cross_tie)
+    arm_local = _fuse_all(arm_solids)
+
+    # Trim cradle against aluminum arm so the two separate material solids mate with 0 mm^3 overlap
+    cradle_arm = cradle_arm_raw.cut(arm_local)
+
+    arm_world = _arm_local_to_world(arm_local, pose.herbicide_angle_deg)
+    cradle_world = _arm_local_to_world(cradle_arm, pose.herbicide_angle_deg)
+    servo_world = _arm_local_to_world(servo_arm, pose.herbicide_angle_deg)
+
+    # 3. Symmetric left/right clamp jaws (3D-printed resin)
+    clamp_z_min = spec.HERBICIDE_CLAMP_Z_MIN_MM  # 124.0 mm
+    clamp_z_max = spec.HERBICIDE_CLAMP_Z_MAX_MM  # 160.0 mm
+    clamp_h = clamp_z_max - clamp_z_min  # 36.0 mm
+    clamp_z_mid = 0.5 * (clamp_z_min + clamp_z_max)
+    jaw_t = spec.HERBICIDE_CLAMP_JAW_THICKNESS_MM  # 7.0 mm
+    jaw_tip_x = spec.HERBICIDE_CLAMP_JAW_TIP_X_REL_MM  # -16.0 mm
+
+    # Clearance cylinder representing bottle body + radial clearance (guarantees 0 mm^3 penetration)
+    bottle_clear_cyl = b3d.Cylinder(radius=r_clear, height=clamp_h + 10.0).move(
+        b3d.Location((0.0, 0.0, clamp_z_mid))
     )
 
-    structure = b3d.Compound(children=[mount, arm_world])
+    clamp_items: list[PartItem] = []
+    for side in ("left", "right"):
+        sign = 1.0 if side == "left" else -1.0
+        # Hinge barrel centered at (hinge_x=29.5, sign * 44.0) with r=4.0 -> x_max=33.5 < 35.0
+        hinge_cyl = b3d.Cylinder(radius=4.0, height=clamp_h).move(
+            b3d.Location((hinge_x, sign * hinge_y, clamp_z_mid))
+        )
+        # Straight jaw finger extending from hinge rearward past bottle center (x <= hinge_x)
+        jy0, jy1 = _y_bounds(sign, r_clear, r_clear + jaw_t)
+        finger = _box_from_bounds(jaw_tip_x, hinge_x, jy0, jy1, clamp_z_min, clamp_z_max)
+        # Bridge connecting hinge barrel to finger (strictly x <= 33.5 < outer_wall 35.0)
+        by0, by1 = _y_bounds(sign, r_clear, hinge_y + 1.0)
+        bridge = _box_from_bounds(hinge_x - 5.0, hinge_x + 2.0, by0, by1, clamp_z_min, clamp_z_max)
+        # Slight inward retention tip at rearward end (trimmed by bottle_clear_cyl)
+        ty0, ty1 = _y_bounds(sign, r_clear - 4.0, r_clear + jaw_t)
+        tip = _box_from_bounds(jaw_tip_x, jaw_tip_x + 10.0, ty0, ty1, clamp_z_min, clamp_z_max)
+
+        jaw_closed_bottle = _fuse_all([hinge_cyl, bridge, finger, tip]).cut(bottle_clear_cyl)
+
+        # Open jaw outward around its hinge axis (Z in bottle frame):
+        # Left (+Y) rotates by -open_deg so -X tip swings toward +Y; Right (-Y) rotates by +open_deg.
+        if pose.herbicide_clamp_open_deg != 0.0:
+            jaw_bottle = (
+                jaw_closed_bottle.move(b3d.Location((-hinge_x, -sign * hinge_y, -clamp_z_mid)))
+                .rotate(b3d.Axis.Z, -sign * pose.herbicide_clamp_open_deg)
+                .move(b3d.Location((hinge_x, sign * hinge_y, clamp_z_mid)))
+            )
+        else:
+            jaw_bottle = jaw_closed_bottle
+
+        jaw_world = _arm_local_to_world(_bottle_frame_to_arm_local(jaw_bottle), pose.herbicide_angle_deg)
+        clamp_items.append(
+            PartItem(
+                name=f"herbicide_clamp_{side}",
+                group="herbicide",
+                urdf_link=f"herbicide_clamp_{side}_link",
+                shape=jaw_world,
+                density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+                rgba=(0.98, 0.64, 0.20, 1.0),
+            )
+        )
+
     return [
         PartItem(
-            name="catapult_structure",
-            group="catapult",
-            urdf_link="catapult_link",
-            shape=structure,
+            name="herbicide_mount_tower",
+            group="herbicide",
+            urdf_link="herbicide_mount_link",
+            shape=mount_tower,
+            density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
+            rgba=(0.74, 0.36, 0.10, 1.0),
+        ),
+        PartItem(
+            name="herbicide_mount_bearings",
+            group="herbicide",
+            urdf_link="herbicide_mount_link",
+            shape=mount_bearings,
+            density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+            rgba=(0.88, 0.48, 0.16, 1.0),
+        ),
+        PartItem(
+            name="herbicide_swing_motor",
+            group="herbicide",
+            urdf_link="herbicide_mount_link",
+            shape=swing_motor,
+            density_kg_m3=spec.DENSITY_STEEL_KG_M3,
+            target_mass_kg=spec.MASS_HERBICIDE_SWING_MOTOR_KG,
+            rgba=(0.45, 0.48, 0.52, 1.0),
+        ),
+        PartItem(
+            name="herbicide_swing_arm",
+            group="herbicide",
+            urdf_link="herbicide_arm_link",
+            shape=arm_world,
             density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
             rgba=(0.86, 0.42, 0.12, 1.0),
         ),
         PartItem(
-            name="catapult_holder",
-            group="catapult",
-            urdf_link="catapult_link",
-            shape=holder_world,
+            name="herbicide_cradle",
+            group="herbicide",
+            urdf_link="herbicide_arm_link",
+            shape=cradle_world,
             density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
-            rgba=(0.98, 0.56, 0.18, 1.0),
+            rgba=(0.96, 0.54, 0.16, 1.0),
         ),
+        PartItem(
+            name="herbicide_clamp_servo",
+            group="herbicide",
+            urdf_link="herbicide_arm_link",
+            shape=servo_world,
+            density_kg_m3=spec.DENSITY_PETG_KG_M3,
+            target_mass_kg=spec.MASS_HERBICIDE_CLAMP_SERVO_KG,
+            rgba=(0.30, 0.32, 0.36, 1.0),
+        ),
+        *clamp_items,
     ]
 
 
@@ -784,7 +1079,7 @@ def build_robot_assembly(pose: spec.RobotPoseConfig | str = "stowed") -> RobotAs
         _build_electronics_bay(),
         *_build_wheels_and_motors(),
         _build_upper_frame(),
-        *_build_catapult(pose_cfg),
+        *_build_herbicide_mechanism(pose_cfg),
         *_build_sakura_hand(
             "left",
             pose_cfg.sakura_left_slide_mm,
@@ -959,11 +1254,27 @@ def compute_mass_properties(parts: Iterable[PartItem]) -> MassProperties:
     return _combine_mass_properties(masses, cogs, inertias)
 
 
-def compute_link_mass_properties(assembly: RobotAssembly) -> dict[str, MassProperties]:
-    """Compute mass properties grouped by URDF link name."""
+def compute_link_mass_properties(
+    assembly: RobotAssembly,
+    in_link_frame: bool = True,
+) -> dict[str, MassProperties]:
+    """Compute mass properties grouped by URDF link name (in each link's local frame)."""
     links: dict[str, list[PartItem]] = {}
     for p in assembly.parts:
-        links.setdefault(p.urdf_link, []).append(p)
+        item = p
+        if in_link_frame:
+            local_shape = transform_shape_to_link_frame(p.shape, p.urdf_link, assembly.pose)
+            if local_shape is not p.shape:
+                item = PartItem(
+                    name=p.name,
+                    group=p.group,
+                    urdf_link=p.urdf_link,
+                    shape=local_shape,
+                    density_kg_m3=p.density_kg_m3,
+                    rgba=p.rgba,
+                    target_mass_kg=p.target_mass_kg,
+                )
+        links.setdefault(p.urdf_link, []).append(item)
     return {link_name: compute_mass_properties(items) for link_name, items in links.items()}
 
 

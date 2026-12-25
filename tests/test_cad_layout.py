@@ -52,8 +52,11 @@ ALL_POSE_NAMES = [
     "sakura_deployed",
     "sakura_partial_release",
     "dice_deployed",
-    "catapult_pickup",
-    "catapult_throw",
+    "herbicide_pickup",
+    "herbicide_windup",
+    "herbicide_release",
+    "herbicide_front_0",
+    "herbicide_top_90",
     "deployed_overview",
 ]
 
@@ -83,7 +86,7 @@ def test_stowed_bounding_box_and_two_tier_spatial_budget(stowed_assembly) -> Non
     assert lower_bb.size_y <= spec.LOWER_TIER_LIMIT_XY_MM
 
     # All 3 upper-tier mechanism groups must stay strictly at z >= 110 mm when stowed
-    for group_name in ("catapult", "sakura_hand_left", "sakura_hand_right", "dice_rotator"):
+    for group_name in ("herbicide", "sakura_hand_left", "sakura_hand_right", "dice_rotator"):
         group_parts = stowed_assembly.parts_by_group(group_name)
         assert group_parts, f"Expected parts in mechanism group {group_name!r}"
         for part in group_parts:
@@ -145,7 +148,10 @@ def test_all_urdf_link_inertia_tensors_are_positive_definite(stowed_assembly) ->
         "wheel_fr_link",
         "wheel_rl_link",
         "wheel_rr_link",
-        "catapult_link",
+        "herbicide_mount_link",
+        "herbicide_arm_link",
+        "herbicide_clamp_left_link",
+        "herbicide_clamp_right_link",
         "sakura_tower_left_link",
         "sakura_lift_left_link",
         "sakura_carriage_left_link",
@@ -270,6 +276,111 @@ def test_sakura_neck_hook_geometry_and_individual_release(side: str) -> None:
                 )
 
 
+@pytest.mark.parametrize(
+    "pose_name",
+    ["stowed", "herbicide_pickup", "herbicide_windup", "herbicide_release", "herbicide_front_0", "herbicide_top_90"],
+)
+def test_herbicide_mechanism_envelope_and_lower_tier_clearance(all_assemblies, pose_name: str) -> None:
+    """Herbicide mechanism must stay within y in [-85, +85] mm and preserve z < 110 mm 480x480 budget."""
+    from cad import spec
+    from cad.assembly import compute_lower_tier_xy_bbox
+
+    asm = all_assemblies[pose_name]
+    h_parts = asm.parts_by_group("herbicide")
+    assert h_parts
+
+    for part in h_parts:
+        bb = part.shape.bounding_box()
+        assert float(bb.min.Y) >= -spec.HERBICIDE_MAX_HALF_WIDTH_Y_MM, (
+            f"{pose_name} {part.name}: ymin={bb.min.Y:.1f} < -{spec.HERBICIDE_MAX_HALF_WIDTH_Y_MM}"
+        )
+        assert float(bb.max.Y) <= spec.HERBICIDE_MAX_HALF_WIDTH_Y_MM, (
+            f"{pose_name} {part.name}: ymax={bb.max.Y:.1f} > +{spec.HERBICIDE_MAX_HALF_WIDTH_Y_MM}"
+        )
+        assert float(bb.min.Z) >= spec.UPPER_TIER_Z_MIN_MM, (
+            f"{pose_name} {part.name}: zmin={bb.min.Z:.1f} < {spec.UPPER_TIER_Z_MIN_MM} mm"
+        )
+
+    lower_bb = compute_lower_tier_xy_bbox(asm, z_cut_mm=spec.LOWER_TIER_Z_MAX_MM)
+    assert lower_bb.size_x <= spec.LOWER_TIER_LIMIT_XY_MM
+    assert lower_bb.size_y <= spec.LOWER_TIER_LIMIT_XY_MM
+
+
+def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> None:
+    """Verify 0 mm^3 bottle penetration, closed-clamp grasp at pickup, and L-cradle support at windup."""
+    import math
+    from cad import spec
+    from cad.assembly import (
+        build_herbicide_bottle_solid,
+        build_robot_assembly,
+        compute_shape_intersection_volume_mm3,
+    )
+
+    # 1. Pickup pose (clamp closed): upright bottle on floor (z = 0..215 mm), zero penetration
+    pickup_asm = all_assemblies["herbicide_pickup"]
+    pickup_bottle = build_herbicide_bottle_solid(spec.HERBICIDE_PICKUP_ANGLE_DEG)
+    pbb = pickup_bottle.bounding_box()
+    assert abs(float(pbb.min.Z)) <= 0.2, f"Pickup bottle not on floor: zmin={pbb.min.Z:.2f}"
+    assert abs(float(pbb.max.Z) - spec.HERBICIDE_BOTTLE_TOTAL_HEIGHT_MM) <= 0.2
+
+    for part in pickup_asm.parts:
+        vol = compute_shape_intersection_volume_mm3(part.shape, pickup_bottle)
+        assert vol < spec.INTERFERENCE_TOLERANCE_MM3, (
+            f"pickup: {part.name} penetrates 3-tier herbicide bottle by {vol:.3f} mm^3"
+        )
+
+    # Geometric grasp verification at pickup: closed jaws wrap past bottle center X with
+    # inward-curved tips (< Ø67 mm throat gap, zero penetration) to retain the bottle mechanically.
+    clamp_l = pickup_asm.part_by_name("herbicide_clamp_left").shape.bounding_box()
+    clamp_r = pickup_asm.part_by_name("herbicide_clamp_right").shape.bounding_box()
+    bottle_cx = 0.5 * (float(pbb.min.X) + float(pbb.max.X))
+    closed_tip_gap = float(clamp_l.min.Y) - float(clamp_r.max.Y)
+    assert 50.0 < closed_tip_gap < spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM, (
+        f"Closed clamp tips should narrow below bottle Ø{spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM} mm "
+        f"behind center X for positive retention (got {closed_tip_gap:.2f} mm)"
+    )
+    assert float(clamp_l.min.X) < bottle_cx - 5.0, "Closed left clamp jaw must wrap past bottle center X"
+    assert float(clamp_r.min.X) < bottle_cx - 5.0, "Closed right clamp jaw must wrap past bottle center X"
+
+    # Pre-open verification: opening clamp at pickup clears bottle body laterally by > 20 mm total
+    pickup_open_asm = build_robot_assembly(
+        spec.RobotPoseConfig(
+            name="herbicide_pickup_open",
+            herbicide_angle_deg=spec.HERBICIDE_PICKUP_ANGLE_DEG,
+            herbicide_clamp_open_deg=spec.HERBICIDE_CLAMP_OPEN_ANGLE_DEG,
+        )
+    )
+    open_l = pickup_open_asm.part_by_name("herbicide_clamp_left").shape.bounding_box()
+    open_r = pickup_open_asm.part_by_name("herbicide_clamp_right").shape.bounding_box()
+    assert float(open_l.max.Y) - float(open_r.min.Y) > spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM + 40.0
+
+    # 2. Windup pose (clamp pre-opened): zero penetration with entire robot (including dice tower)
+    windup_asm = all_assemblies["herbicide_windup"]
+    windup_bottle = build_herbicide_bottle_solid(spec.HERBICIDE_WINDUP_ANGLE_DEG)
+    for part in windup_asm.parts:
+        vol = compute_shape_intersection_volume_mm3(part.shape, windup_bottle)
+        assert vol < spec.INTERFERENCE_TOLERANCE_MM3, (
+            f"windup: {part.name} penetrates 3-tier herbicide bottle by {vol:.3f} mm^3"
+        )
+
+    # Geometric L-cradle gravity support at windup: both outer & shoulder walls oppose gravity (0, -1)
+    delta_windup = math.radians(spec.HERBICIDE_WINDUP_ANGLE_DEG - spec.HERBICIDE_PICKUP_ANGLE_DEG)
+    outer_wall_outward_z = math.sin(delta_windup)  # Pickup (+1, 0) rotated by +delta_windup
+    shoulder_wall_outward_z = math.cos(delta_windup)  # Pickup (0, +1) rotated by +delta_windup
+    # Gravity is (0, -1), so outward wall normal having negative Z means gravity presses bottle into wall
+    assert outer_wall_outward_z < -0.2, f"Windup outer wall must support gravity (nz={outer_wall_outward_z:.3f})"
+    assert shoulder_wall_outward_z < -0.2, f"Windup shoulder wall must support gravity (nz={shoulder_wall_outward_z:.3f})"
+
+    # Geometric open-side release check at release pose: forward tangent lies in open quadrant
+    delta_rel = math.radians(spec.HERBICIDE_RELEASE_ANGLE_DEG - spec.HERBICIDE_PICKUP_ANGLE_DEG)
+    rel_rad = math.radians(spec.HERBICIDE_RELEASE_ANGLE_DEG)
+    fwd_x, fwd_z = math.sin(rel_rad), -math.cos(rel_rad)  # Forward sweep tangent (~+30 deg)
+    # Open directions are -outer_wall_outward and -shoulder_wall_outward
+    open1_dot = (-math.cos(delta_rel)) * fwd_x + (-math.sin(delta_rel)) * fwd_z
+    open2_dot = (math.sin(delta_rel)) * fwd_x + (-math.cos(delta_rel)) * fwd_z
+    assert open1_dot > 0.0 and open2_dot > 0.0, "Release tangent must exit cleanly through L-cradle open side"
+
+
 def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
     import yaml
     from cad import spec
@@ -280,7 +391,10 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
     # Verify all required artifacts exist and are non-empty
     required_keys = [
         "stl_base_link",
-        "stl_catapult_link",
+        "stl_herbicide_mount_link",
+        "stl_herbicide_arm_link",
+        "stl_herbicide_clamp_left_link",
+        "stl_herbicide_clamp_right_link",
         "stl_sakura_tower_left_link",
         "stl_sakura_lift_left_link",
         "stl_sakura_carriage_left_link",
@@ -341,12 +455,31 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
         assert jname in joints_by_name, f"Missing joint in harurobo_cad.urdf.xacro: {jname}"
         assert joints_by_name[jname].attrib.get("type") == "prismatic"
 
+    expected_revolute_joints = {
+        "herbicide_swing_joint": "0 1 0",
+        "herbicide_clamp_left_joint": "0 0 -1",
+        "herbicide_clamp_right_joint": "0 0 1",
+    }
+    for jname, expected_axis in expected_revolute_joints.items():
+        assert jname in joints_by_name, f"Missing revolute joint in harurobo_cad.urdf.xacro: {jname}"
+        j_el = joints_by_name[jname]
+        assert j_el.attrib.get("type") == "revolute"
+        axis_el = j_el.find("axis")
+        assert axis_el is not None and axis_el.attrib.get("xyz") == expected_axis
+        assert j_el.find("limit") is not None
+        assert j_el.find("dynamics") is not None
+
     props_root = ET.parse(outputs["inertial_xacro"]).getroot()
     xacro_ns_prop = ".//{http://www.ros.org/wiki/xacro}property"
-    defined_props = {el.attrib["name"] for el in props_root.findall(xacro_ns_prop)} | {
+    props_map = {el.attrib["name"]: el.attrib["value"] for el in props_root.findall(xacro_ns_prop)}
+    # Swing limit sign check: windup (negative) < stowed (0) < pickup (positive)
+    assert float(props_map["cad_herbicide_swing_lower"]) < 0.0 < float(props_map["cad_herbicide_swing_upper"])
+    assert float(props_map["cad_herbicide_clamp_open_rad"]) > 0.0
+
+    defined_props = set(props_map.keys()) | {
         el.attrib["name"] for el in xacro_root.findall(xacro_ns_prop)
     }
-    referenced_cad_props = set(re.findall(r"\$\{(cad_[a-z0-9_]+)\}", xacro_text))
+    referenced_cad_props = set(re.findall(r"\$\{-?(cad_[a-z0-9_]+)\}", xacro_text))
     assert referenced_cad_props, "Expected cad_* property references in harurobo_cad.urdf.xacro"
     missing_props = referenced_cad_props - defined_props
     assert not missing_props, f"Missing Xacro properties in inertial_params.xacro: {missing_props}"
