@@ -15,7 +15,7 @@
 - **フィールド・競技オブジェクト**: `sim/worlds/field_map.py` / `objects_spec.py` → `generate_field_sdf.py` で公式図面準拠 SDF と 4 種計 48 個のオブジェクトを一元生成
 - **ROS 2**: `src/harurobo_control/`（4輪オムニ運動学、ウェイポイント制御、`area2_navigator`）
 - **CI**: `sim-ci.yml`（ヘッドレス Gazebo 評価＋SVG レポート）、`cad-ci.yml`（`build123d` CAD 生成・幾何検証・STEP/SVG Artifacts 保存）
-- **テスト**: `tests/`（軽量＋CAD pytest 98件＋Gazebo 統合 2件）／`features/`（Gazebo BDD、CIのみ）
+- **テスト**: `tests/`（軽量＋CAD pytest 99件＋Gazebo 統合 2件）／`features/`（Gazebo BDD、CIのみ）
 - **ドキュメント**: `docs/rules.md`, `docs/decisions.md`, `docs/memory.md`, `.agent/skills/`
 
 ## 運用メモ

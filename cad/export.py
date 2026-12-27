@@ -101,11 +101,13 @@ def export_stl_meshes(
 
 def export_step_assembly(assembly: RobotAssembly, step_path: Path) -> Path:
     """Export the full robot assembly to a STEP file in millimeters."""
+    import copy
+
     step_path.parent.mkdir(parents=True, exist_ok=True)
-    # Attach part labels so CAD viewers (FreeCAD, Fusion, etc.) display readable names
+    # Attach part labels on shallow copies so caller-owned shapes remain unmodified
     labeled_children = []
     for p in assembly.parts:
-        child = p.shape
+        child = copy.copy(p.shape)
         child.label = p.name
         labeled_children.append(child)
     root_compound = b3d.Compound(label=f"harurobo_{assembly.pose.name}", children=labeled_children)
@@ -353,25 +355,24 @@ def export_orthographic_svg(
                 f'fill="none" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="6,4"/>'
             )
 
-        # Draw each part solid's projected bounding rectangle
+        # Draw each part's true 3D edge projection (avoids inflated AABB boxes on angled arms/wheels)
         for part in assembly.parts:
-            fill = _rgba_to_css(part.rgba)
-            for solid in part.shape.solids():
-                bb = solid.bounding_box()
+            stroke = _rgba_to_css(part.rgba)
+            stroke_w = 1.25 if part.group == "herbicide" else 0.95
+            for edge in part.shape.edges():
+                pts_3d = _sample_edge_3d(edge, samples=8)
+                if len(pts_3d) < 2:
+                    continue
                 if mode == "xy":
-                    x0, y0 = map_xy(float(bb.min.X), float(bb.max.Y), ox, oy)
-                    x1, y1 = map_xy(float(bb.max.X), float(bb.min.Y), ox, oy)
+                    proj = [map_xy(px, py, ox, oy) for px, py, _ in pts_3d]
                 elif mode == "xz":
-                    x0, y0 = map_xz(float(bb.min.X), float(bb.max.Z), ox, oy)
-                    x1, y1 = map_xz(float(bb.max.X), float(bb.min.Z), ox, oy)
+                    proj = [map_xz(px, pz, ox, oy) for px, _, pz in pts_3d]
                 else:
-                    x0, y0 = map_yz(float(bb.min.Y), float(bb.max.Z), ox, oy)
-                    x1, y1 = map_yz(float(bb.max.Y), float(bb.min.Z), ox, oy)
-                rw = max(1.0, abs(x1 - x0))
-                rh = max(1.0, abs(y1 - y0))
+                    proj = [map_yz(py, pz, ox, oy) for _, py, pz in pts_3d]
+                coords = " ".join(f"{sx:.1f},{sy:.1f}" for sx, sy in proj)
                 lines.append(
-                    f'<rect x="{min(x0, x1):.1f}" y="{min(y0, y1):.1f}" width="{rw:.1f}" height="{rh:.1f}" '
-                    f'fill="{fill}" fill-opacity="0.72" stroke="#1e293b" stroke-width="0.7"/>'
+                    f'<polyline points="{coords}" fill="none" stroke="{stroke}" '
+                    f'stroke-width="{stroke_w:.2f}" stroke-opacity="0.88"/>'
                 )
 
         # CoG marker
@@ -417,16 +418,24 @@ def export_orthographic_svg(
     return svg_path
 
 
-def _sample_edge_xz(edge: b3d.Edge, samples: int = 10) -> list[tuple[float, float]]:
-    """Sample points along a build123d Edge and project to (X, Z) mm coordinates."""
+def _sample_edge_3d(edge: b3d.Edge, samples: int = 10) -> list[tuple[float, float, float]]:
+    """Sample points along a build123d Edge in 3D (X, Y, Z) mm coordinates."""
     if edge.geom_type == b3d.GeomType.LINE:
         v0, v1 = edge.start_point(), edge.end_point()
-        return [(float(v0.X), float(v0.Z)), (float(v1.X), float(v1.Z))]
-    pts: list[tuple[float, float]] = []
+        return [
+            (float(v0.X), float(v0.Y), float(v0.Z)),
+            (float(v1.X), float(v1.Y), float(v1.Z)),
+        ]
+    pts: list[tuple[float, float, float]] = []
     for i in range(samples + 1):
         p = edge.position_at(i / samples)
-        pts.append((float(p.X), float(p.Z)))
+        pts.append((float(p.X), float(p.Y), float(p.Z)))
     return pts
+
+
+def _sample_edge_xz(edge: b3d.Edge, samples: int = 10) -> list[tuple[float, float]]:
+    """Sample points along a build123d Edge and project to (X, Z) mm coordinates."""
+    return [(x, z) for x, _, z in _sample_edge_3d(edge, samples=samples)]
 
 
 def export_herbicide_side_svg(

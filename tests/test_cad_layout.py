@@ -96,6 +96,21 @@ def test_stowed_bounding_box_and_two_tier_spatial_budget(stowed_assembly) -> Non
                 f"(zmin={mbb.min.Z:.2f})"
             )
 
+    # Every individual solid (including herbicide arm/cradle/clamps) must lie inside the 700 mm box
+    half_stowed_xy = spec.STOWED_LIMIT_XY_MM / 2.0
+    for part in stowed_assembly.parts:
+        for solid in part.shape.solids():
+            sbb = solid.bounding_box()
+            assert float(sbb.min.X) >= -half_stowed_xy and float(sbb.max.X) <= half_stowed_xy, (
+                f"stowed solid in {part.name} exceeds 700 mm X envelope: [{sbb.min.X:.1f}, {sbb.max.X:.1f}]"
+            )
+            assert float(sbb.min.Y) >= -half_stowed_xy and float(sbb.max.Y) <= half_stowed_xy, (
+                f"stowed solid in {part.name} exceeds 700 mm Y envelope: [{sbb.min.Y:.1f}, {sbb.max.Y:.1f}]"
+            )
+            assert float(sbb.min.Z) >= -0.1 and float(sbb.max.Z) <= spec.STOWED_LIMIT_Z_MM, (
+                f"stowed solid in {part.name} exceeds 700 mm Z envelope: [{sbb.min.Z:.1f}, {sbb.max.Z:.1f}]"
+            )
+
 
 @pytest.mark.parametrize("pose_name", ALL_POSE_NAMES)
 def test_deployed_poses_within_1000mm_and_above_floor(all_assemblies, pose_name: str) -> None:
@@ -420,7 +435,37 @@ def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> 
     assert open1_dot > 0.0 and open2_dot > 0.0, "Release tangent must exit cleanly through open side"
 
 
+def test_transform_shape_to_link_frame_is_non_mutating(stowed_assembly) -> None:
+    """transform_shape_to_link_frame must not mutate caller-owned PartItem shapes in-place."""
+    from cad.assembly import transform_shape_to_link_frame
+
+    for part_name in ("herbicide_swing_arm", "herbicide_cradle", "herbicide_clamp_left", "herbicide_clamp_right"):
+        part = stowed_assembly.part_by_name(part_name)
+        bb_before = part.shape.bounding_box()
+        before_vals = (
+            float(bb_before.min.X),
+            float(bb_before.max.X),
+            float(bb_before.min.Y),
+            float(bb_before.max.Y),
+            float(bb_before.min.Z),
+            float(bb_before.max.Z),
+        )
+        _ = transform_shape_to_link_frame(part.shape, part.urdf_link, stowed_assembly.pose)
+        bb_after = part.shape.bounding_box()
+        after_vals = (
+            float(bb_after.min.X),
+            float(bb_after.max.X),
+            float(bb_after.min.Y),
+            float(bb_after.max.Y),
+            float(bb_after.min.Z),
+            float(bb_after.max.Z),
+        )
+        for b, a in zip(before_vals, after_vals):
+            assert abs(b - a) < 1e-6, f"{part_name} was mutated in-place by transform_shape_to_link_frame"
+
+
 def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
+    import build123d as b3d
     import yaml
     from cad import spec
     from cad.export import export_all
@@ -462,17 +507,41 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
         assert outputs[key].is_file()
         assert outputs[key].stat().st_size > 0, f"Empty artifact: {key}"
 
-    # Verify YAML summary and link inertia metadata
+    # Verify YAML summary, stowed bounding box (regression against export mutation), and link inertia
     yaml_data = yaml.safe_load(outputs["inertial_yaml"].read_text(encoding="utf-8"))
     assert spec.TARGET_ROBOT_MASS_MIN_KG <= yaml_data["summary"]["mass_kg"] <= spec.TARGET_ROBOT_MASS_MAX_KG
     assert yaml_data["summary"]["positive_definite"] is True
+    summary_bb = yaml_data["summary"]["bounding_box_mm"]
+    assert summary_bb["size_x"] <= spec.UPPER_TIER_LIMIT_X_MM
+    assert summary_bb["size_y"] <= spec.UPPER_TIER_LIMIT_Y_MM
+    assert summary_bb["size_z"] <= spec.UPPER_TIER_Z_MAX_MM
     for link_name, link_info in yaml_data["links"].items():
         assert link_info["positive_definite"] is True, f"YAML link {link_name} not positive definite"
 
-    # Verify SVG files are valid XML <svg> documents
+    # Re-import exported stowed STEP and verify every solid stays inside the 700 mm envelope
+    step_stowed = b3d.import_step(str(outputs["step_stowed"]))
+    step_bb = step_stowed.bounding_box()
+    assert float(step_bb.min.X) >= -spec.STOWED_LIMIT_XY_MM / 2.0
+    assert float(step_bb.max.X) <= spec.STOWED_LIMIT_XY_MM / 2.0
+    assert float(step_bb.min.Y) >= -spec.STOWED_LIMIT_XY_MM / 2.0
+    assert float(step_bb.max.Y) <= spec.STOWED_LIMIT_XY_MM / 2.0
+    assert float(step_bb.min.Z) >= -0.1
+    assert float(step_bb.max.Z) <= spec.STOWED_LIMIT_Z_MM
+
+    # Verify SVG files are valid XML <svg> documents and stowed polylines stay inside viewports
     for svg_key in ("svg_stowed", "svg_deployed", "svg_herbicide_pickup", "svg_herbicide_windup"):
         svg_root = ET.parse(outputs[svg_key]).getroot()
         assert svg_root.tag.endswith("svg")
+
+    stowed_svg_root = ET.parse(outputs["svg_stowed"]).getroot()
+    polylines = stowed_svg_root.findall(".//{http://www.w3.org/2000/svg}polyline")
+    assert polylines, "Expected projected edge polylines in orthographic_stowed.svg"
+    # Viewport boxes in orthographic_stowed.svg span y in [90.0, 430.0] (floor line at y ~ 414.5)
+    for pl in polylines:
+        for pair in pl.attrib["points"].split():
+            sx, sy = (float(v) for v in pair.split(","))
+            assert 50.0 <= sx <= 1210.0, f"Stowed SVG polyline x={sx} outside panels"
+            assert 90.0 <= sy <= 416.0, f"Stowed SVG polyline y={sy} protrudes below floor / viewport"
 
     # Verify harurobo_cad.urdf.xacro parses cleanly and matches exported Xacro properties & joints
     assert CAD_XACRO_PATH.is_file()

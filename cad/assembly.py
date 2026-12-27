@@ -490,9 +490,10 @@ def transform_shape_to_link_frame(
     Fixed and prismatic links use the robot body frame directly. Revolute links of the
     herbicide mechanism are expressed in their joint-centered local frames so URDF
     revolute joints rotate cleanly about their physical pivot axes.
+    Uses non-mutating `.moved()` so caller-owned shapes in `RobotAssembly` are never modified.
     """
     if urdf_link == "herbicide_arm_link":
-        return shape.move(
+        return shape.moved(
             b3d.Location(
                 (-spec.HERBICIDE_PIVOT_X_MM, -spec.HERBICIDE_PIVOT_Y_MM, -spec.HERBICIDE_PIVOT_Z_MM)
             )
@@ -504,7 +505,7 @@ def transform_shape_to_link_frame(
         hx, hy, hz = herbicide_clamp_hinge_arm_local(side)
         # Inverse of R_y(+theta_p) followed by Z-axis jaw opening rotation
         local = (
-            arm_shape.move(b3d.Location((-hx, -hy, -hz)))
+            arm_shape.moved(b3d.Location((-hx, -hy, -hz)))
             .rotate(b3d.Axis.Y, -spec.HERBICIDE_PICKUP_ANGLE_DEG)
         )
         if pose.herbicide_clamp_open_deg != 0.0:
