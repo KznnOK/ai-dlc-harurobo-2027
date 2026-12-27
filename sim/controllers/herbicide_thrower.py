@@ -110,9 +110,9 @@ class HerbicideThrowParams:
 
     # Clamp jaw PID gains
     clamp_effort_nm: float = 5.0
-    clamp_p_gain: float = 8.0
+    clamp_p_gain: float = 15.0
     clamp_i_gain: float = 0.0
-    clamp_d_gain: float = 0.3
+    clamp_d_gain: float = 0.4
 
     # Key elevation angles (deg: +X = 0, +Z = +90, -X = +180)
     pickup_angle_deg: float = cad_spec.HERBICIDE_PICKUP_ANGLE_DEG  # -58.0
@@ -122,12 +122,12 @@ class HerbicideThrowParams:
     clamp_open_deg: float = cad_spec.HERBICIDE_CLAMP_OPEN_ANGLE_DEG  # 45.0
 
     # Motion timing & speed profiles
-    settle_sec: float = 0.30
-    approach_offset_x_m: float = 0.055  # Robot starts +55 mm ahead of pickup pose, backs into bottle neck
-    approach_speed_mps: float = 0.095
-    approach_settle_sec: float = 0.20
-    clamp_close_sec: float = 0.35
-    windup_omega_radps: float = 2.6  # Gentle carry to avoid swinging bottle out
+    settle_sec: float = 0.85
+    approach_offset_x_m: float = 0.060  # Robot starts +60 mm ahead of pickup pose, backs into bottle neck
+    approach_speed_mps: float = 0.085
+    approach_settle_sec: float = 0.25
+    clamp_close_sec: float = 0.40
+    windup_omega_radps: float = 1.8  # Gentle carry to avoid swinging bottle out
     windup_hold_sec: float = 0.35
     preopen_hold_sec: float = 0.35
     throw_omega_radps: float = 8.5  # Target forward swing angular speed
@@ -877,6 +877,7 @@ class HerbicideTrialReport:
     timed_out: bool
     fatal_errors: tuple[str, ...]
     failure_reasons: tuple[str, ...]
+    checkpoints: dict[str, dict[str, float]] = None  # type: ignore[assignment]
 
 
 def bottle_tilt_deg(roll: float, pitch: float) -> float:
@@ -1177,6 +1178,31 @@ def analyze_trial_telemetry(
         weed_toppled = False
         weed_final_z = 0.0
 
+    def _ckpt(t_query: float) -> dict[str, float]:
+        bp = _nearest_pose(bottle_poses, t_query)
+        rp = _nearest_pose(robot_poses, t_query)
+        jp = _nearest_joint_sample(joint_samples, t_query)
+        if bp is None or rp is None or jp is None:
+            return {}
+        return {
+            "t_s": round(bp.sim_time, 3),
+            "robot_x_m": round(rp.x, 4),
+            "bottle_x_m": round(bp.x, 4),
+            "bottle_z_m": round(bp.z, 4),
+            "bottle_tilt_deg": round(bottle_tilt_deg(bp.roll, bp.pitch), 1),
+            "elev_deg": round(jp.elevation_deg, 1),
+            "clamp_deg": round(math.degrees(jp.clamp_left_pos_rad), 1),
+        }
+
+    t_lift_mid = 0.5 * (t_pickup_check + t_windup_check)
+    checkpoints = {
+        "before_approach": _ckpt(params.settle_sec * 0.9),
+        "pickup": _ckpt(t_pickup_check),
+        "lift_mid": _ckpt(t_lift_mid),
+        "windup": _ckpt(t_windup_check),
+        "preopen": _ckpt(t_throw_start),
+    }
+
     return HerbicideTrialReport(
         trial_index=trial_index,
         phase1_pickup_engaged=phase1_pickup_engaged,
@@ -1205,6 +1231,7 @@ def analyze_trial_telemetry(
         timed_out=timed_out,
         fatal_errors=tuple(fatal_errors),
         failure_reasons=tuple(failures),
+        checkpoints=checkpoints,
     )
 
 
@@ -1361,7 +1388,7 @@ def _compute_command_profile(
     c_closed = math.radians(params.clamp_closed_deg)
 
     t0 = params.settle_sec
-    approach_dur = params.approach_offset_x_m / max(1e-3, params.approach_speed_mps)
+    approach_dur = max(1.2, params.approach_offset_x_m / max(1e-3, params.approach_speed_mps) * 2.0)
     t1 = t0 + approach_dur
     t2 = t1 + params.approach_settle_sec
     t3 = t2 + params.clamp_close_sec
@@ -1406,7 +1433,7 @@ def compute_phase_timestamps(params: HerbicideThrowParams) -> tuple[float, float
     """Return key evaluation timestamps (t_pickup_check, t_windup_check, t_throw_start)."""
     q_pickup = elevation_deg_to_joint_rad(params.pickup_angle_deg)
     q_windup = elevation_deg_to_joint_rad(params.windup_angle_deg)
-    approach_dur = params.approach_offset_x_m / max(1e-3, params.approach_speed_mps)
+    approach_dur = max(1.2, params.approach_offset_x_m / max(1e-3, params.approach_speed_mps) * 2.0)
     t_pickup_check = params.settle_sec + approach_dur + params.approach_settle_sec + params.clamp_close_sec
     windup_dur = abs(q_windup - q_pickup) / max(1e-3, params.windup_omega_radps)
     t_windup_check = t_pickup_check + windup_dur + params.windup_hold_sec * 0.85
@@ -1575,7 +1602,8 @@ def run_herbicide_throw_trial(
                         break
                     with lock:
                         cur_sim_t = sim_time_reached
-                        has_telemetry = len(bottle_poses) > 0 and len(joint_samples) > 0
+                        has_telemetry = len(bottle_poses) > 0 and len(joint_samples) > 0 and len(robot_poses) > 0
+                        cur_robot_x = robot_poses[-1].x if robot_poses else params.approach_offset_x_m
                     bridge_ready = (
                         pub_swing.get_subscription_count() > 0
                         and pub_vel.get_subscription_count() > 0
@@ -1587,6 +1615,14 @@ def run_herbicide_throw_trial(
                         q_cmd, c_cmd, vx_cmd, done = _compute_command_profile(
                             elapsed_sim, params, run_throw=run_throw
                         )
+                        # Closed-loop X alignment during the approach phase so robot stops cleanly at x=0
+                        if vx_cmd < 0.0:
+                            vx_cmd = max(
+                                -params.approach_speed_mps,
+                                min(params.approach_speed_mps, -3.0 * cur_robot_x),
+                            )
+                            if abs(cur_robot_x) <= 0.002:
+                                vx_cmd = 0.0
                         pub_swing.publish(Float64(data=q_cmd))
                         pub_cl.publish(Float64(data=c_cmd))
                         pub_cr.publish(Float64(data=c_cmd))
