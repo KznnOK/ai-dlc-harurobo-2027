@@ -141,14 +141,18 @@ def test_inject_herbicide_control_plugins_and_world_sdf() -> None:
         <joint name="{CLAMP_LEFT_JOINT_NAME}" type="revolute"/>
         <joint name="{CLAMP_RIGHT_JOINT_NAME}" type="revolute"/>
         <joint name="sakura_lift_left_joint" type="prismatic"/>
+        <joint name="dice_lift_joint" type="prismatic"/>
       </model>
     </sdf>"""
     params = HerbicideThrowParams(swing_effort_nm=28.0, swing_damping=0.08)
+    assert -7.0 <= params.clamp_closed_deg < 0.0
+    assert params.clamp_open_deg == pytest.approx(55.0)
     injected = inject_herbicide_control_plugins(dummy_robot, params)
     model = ET.fromstring(injected)
 
     joints = {j.get("name"): j for j in model.findall("joint")}
     assert joints["sakura_lift_left_joint"].get("type") == "fixed"
+    assert joints["dice_lift_joint"].get("type") == "fixed"
     assert float(joints[SWING_JOINT_NAME].findtext("axis/limit/effort") or 0) == pytest.approx(28.0)
     assert float(
         joints[SWING_JOINT_NAME].findtext("axis/dynamics/damping") or 0

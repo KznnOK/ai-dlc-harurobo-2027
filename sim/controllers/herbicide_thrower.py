@@ -1,10 +1,10 @@
 """Gazebo Fortress physics verification controller & runner for the front herbicide swing-arm.
 
-Verifies Mechanism 1 (+X front-center 2-axis overhand swing-arm + 30 mm neck-hook U-groove
+Verifies Mechanism 1 (+X front-center 2-axis overhand swing-arm + 29 mm neck-hook U-groove
 L-cradle + symmetric clamp jaws) from `sim/robot/harurobo_cad.urdf.xacro` across 3 phases:
 
 - Phase 1 (Pickup -> Windup):
-    Approach an upright 3-tier 500 ml herbicide bottle (150 g), engage the 30 mm neck-hook
+    Approach an upright 3-tier 500 ml herbicide bottle (150 g), engage the 29 mm neck-hook
     U-groove, close clamp jaws, and lift/swing cleanly to the windup pose (+185 deg).
 - Phase 2 (Release & Trajectory):
     Pre-open clamp jaws at windup, accelerate forward at target angular velocity, brake
@@ -118,8 +118,10 @@ class HerbicideThrowParams:
     pickup_angle_deg: float = cad_spec.HERBICIDE_PICKUP_ANGLE_DEG  # -58.0
     windup_angle_deg: float = cad_spec.HERBICIDE_WINDUP_ANGLE_DEG  # +185.0
     release_angle_deg: float = cad_spec.HERBICIDE_RELEASE_ANGLE_DEG  # +120.0
-    clamp_closed_deg: float = cad_spec.HERBICIDE_CLAMP_CLOSED_ANGLE_DEG  # 0.0
-    clamp_open_deg: float = cad_spec.HERBICIDE_CLAMP_OPEN_ANGLE_DEG  # 45.0
+    # Negative squeeze command (within HERBICIDE_CLAMP_LOWER_ANGLE_DEG = -7.0 deg) for firm
+    # compression grasp without oscillation on the low-inertia clamp jaw links.
+    clamp_closed_deg: float = -4.0
+    clamp_open_deg: float = cad_spec.HERBICIDE_CLAMP_OPEN_ANGLE_DEG  # 55.0
 
     # Motion timing & speed profiles
     settle_sec: float = 0.85
@@ -354,10 +356,10 @@ def inject_herbicide_control_plugins(
         model.insert(0, pose_el)
     pose_el.text = f"{robot_pose_xyz[0]:.6f} {robot_pose_xyz[1]:.6f} {robot_pose_xyz[2]:.6f} 0 0 0"
 
-    # Update joint parameters and optionally lock unused sakura prismatic joints
+    # Update joint parameters and optionally lock unused sakura/dice joints
     for joint in model.findall("joint"):
         jname = joint.get("name", "")
-        if lock_sakura_joints and jname.startswith("sakura_"):
+        if lock_sakura_joints and jname.startswith(("sakura_", "dice_")):
             joint.set("type", "fixed")
             continue
         if jname == SWING_JOINT_NAME:
@@ -1287,7 +1289,7 @@ def render_herbicide_report_markdown(summary: Mapping[str, Any]) -> str:
     params = summary["params"]
 
     lines = [
-        "## Herbicide Swing-Arm (Plan A: 30 mm Neck-Hook U-Groove) Gazebo Physics Report",
+        "## Herbicide Swing-Arm (Plan A: 29 mm Neck-Hook U-Groove) Gazebo Physics Report",
         "",
         f"- **Trials**: {n} | **Phase 1 (Pickup→Windup)**: {p1}/{n} | "
         f"**Phase 2 (Release→Range)**: {p2}/{n} | **Phase 3 (Weed Topple)**: {p3}/{n}",
