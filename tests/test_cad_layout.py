@@ -350,20 +350,22 @@ def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> 
     motor_pickup = pickup_asm.part_by_name("herbicide_swing_motor").shape
     assert compute_shape_intersection_volume_mm3(arm_pickup, motor_pickup) < spec.INTERFERENCE_TOLERANCE_MM3
 
-    # Geometric grasp verification at pickup: closed jaws wrap past bottle center X with
-    # inward-curved tips (< Ø67 mm throat gap, zero penetration) to retain the bottle mechanically.
+    # Geometric grasp verification at pickup: closed curved jaws wrap deeply past bottle center X
+    # (>= 10 mm/side inward wrap -> throat gap <= 47 mm, zero penetration) to retain the bottle positively.
     clamp_l = pickup_asm.part_by_name("herbicide_clamp_left").shape.bounding_box()
     clamp_r = pickup_asm.part_by_name("herbicide_clamp_right").shape.bounding_box()
     bottle_cx = 0.5 * (float(pbb.min.X) + float(pbb.max.X))
     closed_tip_gap = float(clamp_l.min.Y) - float(clamp_r.max.Y)
-    assert 50.0 < closed_tip_gap < spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM, (
-        f"Closed clamp tips should narrow below bottle Ø{spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM} mm "
-        f"behind center X for positive retention (got {closed_tip_gap:.2f} mm)"
+    wrap_per_side = 0.5 * (spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM - closed_tip_gap)
+    assert 10.0 <= wrap_per_side <= 14.0, (
+        f"Closed curved clamp tips should wrap 10..14 mm per side around Ø{spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM} mm "
+        f"bottle (got wrap={wrap_per_side:.2f} mm/side, throat gap={closed_tip_gap:.2f} mm)"
     )
-    assert float(clamp_l.min.X) < bottle_cx - 5.0, "Closed left clamp jaw must wrap past bottle center X"
-    assert float(clamp_r.min.X) < bottle_cx - 5.0, "Closed right clamp jaw must wrap past bottle center X"
+    assert float(clamp_l.min.X) < bottle_cx - 20.0, "Closed left clamp jaw must wrap >=20 mm past bottle center X"
+    assert float(clamp_r.min.X) < bottle_cx - 20.0, "Closed right clamp jaw must wrap >=20 mm past bottle center X"
+    assert float(clamp_l.max.Z) - float(clamp_l.min.Z) >= 44.0, "Clamp vertical support span should be >= 44 mm"
 
-    # Centrifugal retention check: 30 mm neck-hook U-groove overlaps Ø34 mm cap projection (> 20 mm^2)
+    # Centrifugal retention check: 29 mm neck-hook U-groove overlaps Ø34 mm cap projection (> 20 mm^2)
     pickup_cradle = pickup_asm.part_by_name("herbicide_cradle").shape
     pickup_cap_overlap = compute_herbicide_neck_hook_cap_overlap_mm2(
         pickup_cradle, spec.HERBICIDE_PICKUP_ANGLE_DEG
@@ -373,7 +375,7 @@ def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> 
         f"(overlap={pickup_cap_overlap:.2f} mm^2)"
     )
 
-    # Pre-open verification: opening clamp at pickup clears bottle body laterally
+    # Pre-open verification: opening clamp at pickup clears bottle body laterally for snag-free approach/exit
     pickup_open_asm = build_robot_assembly(
         spec.RobotPoseConfig(
             name="herbicide_pickup_open",
@@ -383,6 +385,10 @@ def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> 
     )
     open_l = pickup_open_asm.part_by_name("herbicide_clamp_left").shape.bounding_box()
     open_r = pickup_open_asm.part_by_name("herbicide_clamp_right").shape.bounding_box()
+    open_inner_gap = float(open_l.min.Y) - float(open_r.max.Y)
+    assert open_inner_gap >= spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM + 4.0, (
+        f"Pre-opened clamp inner gap ({open_inner_gap:.2f} mm) must clear Ø67 mm bottle by >= 4 mm"
+    )
     assert float(open_l.max.Y) - float(open_r.min.Y) > spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM + 40.0
 
     # 2. Windup pose (clamp pre-opened): zero penetration with entire robot (including dice tower)
@@ -582,9 +588,15 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
     props_root = ET.parse(outputs["inertial_xacro"]).getroot()
     xacro_ns_prop = ".//{http://www.ros.org/wiki/xacro}property"
     props_map = {el.attrib["name"]: el.attrib["value"] for el in props_root.findall(xacro_ns_prop)}
-    # Swing limit sign check: windup (negative) < stowed (0) < pickup (positive)
+    # Swing & clamp limit sign checks: negative lower squeeze/windup < 0 < positive upper/open
     assert float(props_map["cad_herbicide_swing_lower"]) < 0.0 < float(props_map["cad_herbicide_swing_upper"])
-    assert float(props_map["cad_herbicide_clamp_open_rad"]) > 0.0
+    assert float(props_map["cad_herbicide_clamp_lower_rad"]) < 0.0 < float(props_map["cad_herbicide_clamp_open_rad"])
+
+    gazebo_by_ref = {g.attrib.get("reference"): g for g in xacro_root.findall("gazebo") if g.attrib.get("reference")}
+    for clamp_link in ("herbicide_clamp_left_link", "herbicide_clamp_right_link"):
+        assert clamp_link in gazebo_by_ref, f"Missing <gazebo reference='{clamp_link}'> friction block"
+        assert float(gazebo_by_ref[clamp_link].findtext("mu1") or 0) == pytest.approx(1.0)
+        assert float(gazebo_by_ref[clamp_link].findtext("mu2") or 0) == pytest.approx(1.0)
 
     defined_props = set(props_map.keys()) | {
         el.attrib["name"] for el in xacro_root.findall(xacro_ns_prop)

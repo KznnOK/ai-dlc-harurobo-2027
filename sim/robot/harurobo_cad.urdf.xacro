@@ -131,7 +131,7 @@
     <dynamics damping="0.05" friction="0.02"/>
   </joint>
 
-  <!-- Symmetric left (+Y) and right (-Y) clamp jaws: q = 0 closed, q > 0 open outward -->
+  <!-- Symmetric left (+Y) and right (-Y) curved clamp jaws: q < 0 squeeze, q = 0 nominal closed, q > 0 open outward -->
   <xacro:cad_mesh_link
     name="herbicide_clamp_left_link"
     material="cad_catapult"
@@ -152,9 +152,13 @@
       xyz="${cad_herbicide_clamp_hinge_x} ${cad_herbicide_clamp_hinge_y} ${cad_herbicide_clamp_hinge_z}"
       rpy="0 ${cad_herbicide_clamp_hinge_pitch_rad} 0"/>
     <axis xyz="0 0 -1"/>
-    <limit lower="0.0" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
+    <limit lower="${cad_herbicide_clamp_lower_rad}" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
     <dynamics damping="0.02" friction="0.01"/>
   </joint>
+  <gazebo reference="herbicide_clamp_left_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+  </gazebo>
 
   <xacro:cad_mesh_link
     name="herbicide_clamp_right_link"
@@ -176,9 +180,13 @@
       xyz="${cad_herbicide_clamp_hinge_x} ${-cad_herbicide_clamp_hinge_y} ${cad_herbicide_clamp_hinge_z}"
       rpy="0 ${cad_herbicide_clamp_hinge_pitch_rad} 0"/>
     <axis xyz="0 0 1"/>
-    <limit lower="0.0" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
+    <limit lower="${cad_herbicide_clamp_lower_rad}" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
     <dynamics damping="0.02" friction="0.01"/>
   </joint>
+  <gazebo reference="herbicide_clamp_right_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+  </gazebo>
 
   <!-- === Dual 3-Bottle Neck-Hook Sakura Hands (Z-lift + lateral slide + 6 independent U-forks) === -->
 
