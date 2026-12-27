@@ -513,6 +513,37 @@ def transform_shape_to_link_frame(
             local = local.rotate(b3d.Axis.Z, sign * pose.herbicide_clamp_open_deg)
         return local
 
+    if urdf_link == "dice_camera_link":
+        return (
+            shape.moved(
+                b3d.Location(
+                    (-spec.DICE_CAMERA_X_MM, -spec.DICE_CAMERA_Y_MM, -spec.DICE_CAMERA_Z_MM)
+                )
+            )
+            .rotate(b3d.Axis.Z, -180.0)
+            .rotate(b3d.Axis.Y, -spec.DICE_CAMERA_PITCH_DOWN_DEG)
+        )
+
+    if urdf_link == "dice_lift_link":
+        if pose.dice_lift_mm != 0.0:
+            return shape.moved(b3d.Location((0.0, 0.0, pose.dice_lift_mm)))
+        return shape
+
+    if urdf_link == "dice_wrist_link":
+        pivot_z = spec.DICE_STOWED_PIVOT_Z_MM - pose.dice_lift_mm
+        local = shape.moved(b3d.Location((-spec.DICE_WRIST_OFFSET_X_MM, 0.0, -pivot_z)))
+        if pose.dice_wrist_roll_deg != 0.0:
+            local = local.rotate(b3d.Axis.X, -pose.dice_wrist_roll_deg)
+        return local
+
+    if urdf_link in ("dice_clamp_left_link", "dice_clamp_right_link"):
+        side = "left" if urdf_link.endswith("_left_link") else "right"
+        sign = 1.0 if side == "left" else -1.0
+        local = transform_shape_to_link_frame(shape, "dice_wrist_link", pose)
+        if pose.dice_clamp_open_mm != 0.0:
+            local = local.moved(b3d.Location((0.0, -sign * pose.dice_clamp_open_mm, 0.0)))
+        return local
+
     return shape
 
 
@@ -693,16 +724,21 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
     cradle_world = _arm_local_to_world(cradle_arm, pose.herbicide_angle_deg)
     servo_world = _arm_local_to_world(servo_arm, pose.herbicide_angle_deg)
 
-    # 3. Symmetric left/right clamp jaws (3D-printed resin)
-    clamp_z_min = spec.HERBICIDE_CLAMP_Z_MIN_MM  # 124.0 mm
-    clamp_z_max = spec.HERBICIDE_CLAMP_Z_MAX_MM  # 160.0 mm
-    clamp_h = clamp_z_max - clamp_z_min  # 36.0 mm
+    # 3. Symmetric left/right curved clamp jaws (3D-printed resin + high-friction rubber pad in URDF)
+    clamp_z_min = spec.HERBICIDE_CLAMP_Z_MIN_MM  # 118.0 mm
+    clamp_z_max = spec.HERBICIDE_CLAMP_Z_MAX_MM  # 164.0 mm
+    clamp_h = clamp_z_max - clamp_z_min  # 46.0 mm
     clamp_z_mid = 0.5 * (clamp_z_min + clamp_z_max)
-    jaw_t = spec.HERBICIDE_CLAMP_JAW_THICKNESS_MM  # 7.0 mm
-    jaw_tip_x = spec.HERBICIDE_CLAMP_JAW_TIP_X_REL_MM  # -16.0 mm
+    jaw_t = spec.HERBICIDE_CLAMP_JAW_THICKNESS_MM  # 6.0 mm
+    jaw_tip_x = spec.HERBICIDE_CLAMP_JAW_TIP_X_REL_MM  # -25.0 mm
+    r_clamp_in = r_body + spec.HERBICIDE_CLAMP_CLEARANCE_MM  # 33.9 mm (0.4 mm nominal clearance)
+    r_clamp_out = r_clamp_in + jaw_t  # 39.9 mm
 
-    # Clearance cylinder representing bottle body + radial clearance (guarantees 0 mm^3 penetration)
-    bottle_clear_cyl = b3d.Cylinder(radius=r_clear, height=clamp_h + 10.0).move(
+    # Tight clearance cylinder around Ø67 mm bottle body (guarantees 0 mm^3 penetration at nominal 0 deg)
+    bottle_clear_cyl = b3d.Cylinder(radius=r_clamp_in, height=clamp_h + 10.0).move(
+        b3d.Location((0.0, 0.0, clamp_z_mid))
+    )
+    jaw_outer_cyl = b3d.Cylinder(radius=r_clamp_out, height=clamp_h).move(
         b3d.Location((0.0, 0.0, clamp_z_mid))
     )
 
@@ -713,17 +749,24 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
         hinge_cyl = b3d.Cylinder(radius=4.0, height=clamp_h).move(
             b3d.Location((hinge_x, sign * hinge_y, clamp_z_mid))
         )
-        # Straight jaw finger extending from hinge rearward past bottle center (x <= hinge_x)
-        jy0, jy1 = _y_bounds(sign, r_clear, r_clear + jaw_t)
-        finger = _box_from_bounds(jaw_tip_x, hinge_x, jy0, jy1, clamp_z_min, clamp_z_max)
-        # Bridge connecting hinge barrel to finger (strictly x <= 33.5 < outer_wall 35.0)
-        by0, by1 = _y_bounds(sign, r_clear, hinge_y + 1.0)
-        bridge = _box_from_bounds(hinge_x - 5.0, hinge_x + 2.0, by0, by1, clamp_z_min, clamp_z_max)
-        # Slight inward retention tip at rearward end (trimmed by bottle_clear_cyl)
-        ty0, ty1 = _y_bounds(sign, r_clear - 4.0, r_clear + jaw_t)
-        tip = _box_from_bounds(jaw_tip_x, jaw_tip_x + 10.0, ty0, ty1, clamp_z_min, clamp_z_max)
+        # Curved arc shell hugging bottle body from x = jaw_tip_x (-25 mm) to x = +20 mm
+        # All points lie strictly behind hinge_x (29.5 mm) so opening sweeps cleanly outward (+Y / -Y).
+        # Built with `.cut()` rather than `.intersect()` so build123d always returns a single Solid.
+        cut_x_neg = _box_from_bounds(-50.0, jaw_tip_x, -50.0, 50.0, clamp_z_min - 5.0, clamp_z_max + 5.0)
+        cut_x_pos = _box_from_bounds(20.0, 50.0, -50.0, 50.0, clamp_z_min - 5.0, clamp_z_max + 5.0)
+        oy0, oy1 = _y_bounds(-sign, 0.0, 50.0)
+        cut_other_y = _box_from_bounds(-50.0, 50.0, oy0, oy1, clamp_z_min - 5.0, clamp_z_max + 5.0)
+        curved_arc = (
+            jaw_outer_cyl.cut(bottle_clear_cyl)
+            .cut(cut_x_neg)
+            .cut(cut_x_pos)
+            .cut(cut_other_y)
+        )
+        # Bridge connecting curved arc (x in [14, 20]) to hinge barrel (strictly x <= 31.5 < outer_wall 35.0)
+        by0, by1 = _y_bounds(sign, r_body, hinge_y + 1.0)
+        bridge = _box_from_bounds(14.0, hinge_x + 2.0, by0, by1, clamp_z_min, clamp_z_max)
 
-        jaw_closed_bottle = _fuse_all([hinge_cyl, bridge, finger, tip]).cut(bottle_clear_cyl)
+        jaw_closed_bottle = _fuse_all([hinge_cyl, bridge, curved_arc]).cut(bottle_clear_cyl)
 
         # Open jaw outward around its hinge axis (Z in bottle frame):
         # Left (+Y) rotates by -open_deg so -X tip swings toward +Y; Right (-Y) rotates by +open_deg.
@@ -1024,76 +1067,223 @@ def _build_sakura_hand(
     ]
 
 
+def build_dice_cube_solid(
+    lift_mm: float = spec.DICE_GRASP_LIFT_MM,
+    wrist_roll_deg: float = 0.0,
+) -> b3d.Shape:
+    """Build the 150 mm sponge dice cube aligned with the rear dice wrist-roll axis.
+
+    At `lift_mm == DICE_GRASP_LIFT_MM` and `wrist_roll_deg == 0.0`, the cube rests
+    flat on the floor plane (z = 0..150 mm) centered at (DICE_CUBE_CENTER_X_MM, 0, 75).
+    """
+    side = spec.DICE_SIDE_MM
+    pivot_z = spec.DICE_STOWED_PIVOT_Z_MM - lift_mm
+    cube = b3d.Box(side, side, side)
+    if wrist_roll_deg != 0.0:
+        cube = cube.rotate(b3d.Axis.X, wrist_roll_deg)
+    return cube.move(b3d.Location((spec.DICE_CUBE_CENTER_X_MM, 0.0, pivot_z)))
+
+
 def _build_dice_rotator(pose: spec.RobotPoseConfig) -> list[PartItem]:
-    """Build -X rear dice rotation unit (hollow aluminum tower + 3D-printed clamp)."""
-    # Fixed Z-lift tower on rear of upper deck (x = -188..-160, y = -100..100, z = 138..348)
-    x_in = spec.DICE_TOWER_X_INNER_MM
-    x_out = x_in - spec.DICE_TOWER_DEPTH_X_MM  # -188 mm
-    half_y = spec.DICE_TOWER_WIDTH_Y_MM / 2.0  # 100 mm
-    z_base = spec.DICE_BASE_Z_MM
-    z_top = z_base + spec.DICE_TOWER_HEIGHT_MM
+    """Build -X rear 3-axis wrist-roll dice rotation mechanism + fixed rear camera mount.
+
+    Kinematic chain (zero floating parts):
+    1. `dice_tower_link` (fixed on upper deck rear beam): hollow-aluminum Z-lift tower,
+       top camera bracket arm, and lumped Z-lift drive motor.
+    2. `dice_camera_link` (fixed on tower top): rear-facing pre-approach camera module
+       pitched downward along -X.
+    3. `dice_lift_link` (prismatic along +Z, stowed=0, grasp=-110 mm, rotate=-40 mm):
+       3D-printed Z-lift carriage and lumped X-axis wrist roll motor.
+    4. `dice_wrist_link` (revolute about +X, [-185, +185] deg): wrist roll hub,
+       parallel clamp linear guide bar, and lumped clamp servo.
+    5. `dice_clamp_left_link` / `dice_clamp_right_link` (symmetric prismatic along +/-Y):
+       flat 3D-printed grasping paddles with outward lead-in taper at the -X entry tip.
+    """
+    # 1. Fixed hollow-aluminum Z-lift tower on upper deck rear perimeter beam (x in [-228, -196])
+    x_in = spec.DICE_TOWER_X_INNER_MM  # -196 mm
+    x_out = x_in - spec.DICE_TOWER_DEPTH_X_MM  # -228 mm
+    half_y = spec.DICE_TOWER_WIDTH_Y_MM / 2.0  # 95 mm
+    z_base = spec.DICE_BASE_Z_MM  # 138 mm
+    z_top = z_base + spec.DICE_TOWER_HEIGHT_MM  # 338 mm
 
     post_l = _box_from_bounds(x_out, x_in, half_y - 18.0, half_y, z_base, z_top)
     post_r = _box_from_bounds(x_out, x_in, -half_y, -half_y + 18.0, z_base, z_top)
     tie_b = _box_from_bounds(x_out, x_in, -half_y, half_y, z_base, z_base + 16.0)
     tie_t = _box_from_bounds(x_out, x_in, -half_y, half_y, z_top - 16.0, z_top)
-    tower = _fuse_all([post_l, post_r, tie_b, tie_t])
+    # Camera mounting bracket arm extending rearward from top crossbar (clears camera housing)
+    cam_bracket = _box_from_bounds(x_out - 5.0, x_out, -16.0, 16.0, z_top - 14.0, z_top - 2.0)
+    tower = _fuse_all([post_l, post_r, tie_b, tie_t, cam_bracket])
 
-    # Rotating wrist + parallel clamp built in local frame pointing along -X from wrist pivot
-    # Local origin = wrist pivot. Back plate at x = [-18, 0], jaws at x = [-163, -18].
-    t_back = spec.DICE_CLAMP_BACK_THICKNESS_MM
-    half_open = spec.DICE_CLAMP_OPENING_MM / 2.0  # 80 mm (fits 150 mm sponge cube)
-    t_jaw = spec.DICE_CLAMP_JAW_THICKNESS_MM
-    l_jaw = spec.DICE_CLAMP_JAW_LENGTH_MM
-    half_h = spec.DICE_CLAMP_JAW_HEIGHT_MM / 2.0
+    # Lumped Z-lift drive motor mounted inside lower tower window (z = 160..192 mm)
+    lift_motor = (
+        b3d.Cylinder(radius=15.0, height=56.0)
+        .rotate(b3d.Axis.X, 90.0)
+        .move(b3d.Location((0.5 * (x_out + x_in), 0.0, z_base + 38.0)))
+    )
 
-    back_bar = _box_from_bounds(
-        -t_back, 0.0, -(half_open + t_jaw), half_open + t_jaw, -half_h, half_h
-    )
-    jaw_l = _box_from_bounds(
-        -(t_back + l_jaw), -t_back, half_open, half_open + t_jaw, -half_h, half_h
-    )
-    jaw_r = _box_from_bounds(
-        -(t_back + l_jaw), -t_back, -(half_open + t_jaw), -half_open, -half_h, half_h
-    )
-    wrist_hub = (
-        b3d.Cylinder(radius=22.0, height=24.0)
+    # 2. Rear-facing camera module (optical +X local axis -> -X pitched downward by 30 deg)
+    cam_body_local = _box_from_bounds(-9.0, 9.0, -20.0, 20.0, -9.0, 9.0)
+    cam_lens_local = (
+        b3d.Cylinder(radius=6.0, height=4.0)
         .rotate(b3d.Axis.Y, 90.0)
-        .move(b3d.Location((12.0, 0.0, 0.0)))
+        .move(b3d.Location((11.0, 0.0, 0.0)))
     )
-    clamp_local = _fuse_all([back_bar, jaw_l, jaw_r, wrist_hub])
+    cam_local = _fuse_all([cam_body_local, cam_lens_local])
+    cam_world = (
+        cam_local.rotate(b3d.Axis.Y, spec.DICE_CAMERA_PITCH_DOWN_DEG)
+        .rotate(b3d.Axis.Z, 180.0)
+        .move(b3d.Location((spec.DICE_CAMERA_X_MM, spec.DICE_CAMERA_Y_MM, spec.DICE_CAMERA_Z_MM)))
+    )
 
-    # Apply 1-axis wrist roll about local X, then pitch up by dice_deploy_angle_deg about Y:
-    # Right-hand rule around +Y rotates -X toward +Z for positive angle.
-    pivot_x = spec.DICE_WRIST_OFFSET_X_MM  # -210 mm
+    # 3. Moving Z-lift carriage (strictly rearward of upper deck x=-230 mm) + wrist roll motor
+    pivot_x = spec.DICE_WRIST_OFFSET_X_MM  # -242 mm
     pivot_z = spec.DICE_STOWED_PIVOT_Z_MM - pose.dice_lift_mm
-    clamp_world = (
-        clamp_local.rotate(b3d.Axis.X, pose.dice_wrist_roll_deg)
-        .rotate(b3d.Axis.Y, pose.dice_deploy_angle_deg)
-        .move(b3d.Location((pivot_x, 0.0, pivot_z)))
+
+    carriage = _box_from_bounds(
+        spec.DICE_CARRIAGE_X_MIN_MM,
+        spec.DICE_CARRIAGE_X_MAX_MM,
+        -90.0,
+        90.0,
+        pivot_z - 26.0,
+        pivot_z + 26.0,
+    )
+    roll_motor = _box_from_bounds(
+        spec.DICE_CARRIAGE_X_MIN_MM - 4.0,
+        spec.DICE_CARRIAGE_X_MAX_MM,
+        -18.0,
+        18.0,
+        pivot_z + 27.0,
+        pivot_z + 51.0,
     )
 
-    # Clear of upper deck (x=-230) when deployed horizontally with roll: shift rearward when deployed
-    if pose.dice_deploy_angle_deg < 45.0:
-        clamp_world = clamp_world.move(b3d.Location((-55.0, 0.0, 0.0)))
+    # 4. X-axis wrist roll link (built in wrist local frame centered at (pivot_x, 0, pivot_z))
+    guide_x_max_rel = spec.DICE_CLAMP_GUIDE_X_MAX_MM - pivot_x  # -4.0 mm
+    guide_x_min_rel = spec.DICE_CLAMP_BACK_X_MM - pivot_x  # -13.0 mm
+    guide_half_y = 0.5 * spec.DICE_CLAMP_OPEN_WIDTH_MM + spec.DICE_CLAMP_PADDLE_THICKNESS_MM + 2.0  # 112.5 mm
+
+    wrist_hub = (
+        b3d.Cylinder(radius=16.0, height=abs(guide_x_max_rel))
+        .rotate(b3d.Axis.Y, 90.0)
+        .move(b3d.Location((0.5 * guide_x_max_rel, 0.0, 0.0)))
+    )
+    guide_bar = _box_from_bounds(
+        guide_x_min_rel, guide_x_max_rel, -guide_half_y, guide_half_y, -18.0, 18.0
+    )
+    wrist_local = _fuse_all([wrist_hub, guide_bar])
+
+    clamp_servo_local = _box_from_bounds(
+        guide_x_min_rel, guide_x_max_rel, -18.0, 18.0, 19.0, 39.0
+    )
+
+    wrist_world = wrist_local.rotate(b3d.Axis.X, pose.dice_wrist_roll_deg).move(
+        b3d.Location((pivot_x, 0.0, pivot_z))
+    )
+    clamp_servo_world = clamp_servo_local.rotate(b3d.Axis.X, pose.dice_wrist_roll_deg).move(
+        b3d.Location((pivot_x, 0.0, pivot_z))
+    )
+
+    # 5. Symmetric left (+Y) and right (-Y) parallel clamp paddles with -X lead-in taper
+    half_inner = 0.5 * spec.DICE_CLAMP_NOMINAL_CLOSED_WIDTH_MM + pose.dice_clamp_open_mm
+    t_pad = spec.DICE_CLAMP_PADDLE_THICKNESS_MM
+    h_pad = spec.DICE_CLAMP_PADDLE_HEIGHT_MM
+    half_h = 0.5 * h_pad
+    x_root = guide_x_min_rel  # -13.0 mm (mates flush with guide bar rear face)
+    x_taper_start = x_root - spec.DICE_CLAMP_PADDLE_FLAT_LENGTH_MM  # -97.0 mm
+    x_tip = x_taper_start - spec.DICE_CLAMP_PADDLE_TAPER_LENGTH_MM  # -105.0 mm
+    flare = spec.DICE_CLAMP_PADDLE_TAPER_FLARE_MM  # 6.0 mm
+
+    clamp_items: list[PartItem] = []
+    for side in ("left", "right"):
+        sign = 1.0 if side == "left" else -1.0
+        py0, py1 = _y_bounds(sign, half_inner, half_inner + t_pad)
+        flat_pad = _box_from_bounds(x_taper_start, x_root, py0, py1, -half_h, half_h)
+
+        # Outward-flared lead-in guide at -X entry tip
+        taper_pts = [
+            (x_taper_start, sign * half_inner, -half_h),
+            (x_taper_start, sign * (half_inner + t_pad), -half_h),
+            (x_tip, sign * (half_inner + t_pad + flare), -half_h),
+            (x_tip, sign * (half_inner + flare), -half_h),
+        ]
+        taper_face = b3d.Face(b3d.Wire.make_polygon(taper_pts))
+        taper_solid = b3d.extrude(taper_face, amount=h_pad, dir=(0.0, 0.0, 1.0))
+
+        paddle_local = _fuse_all([flat_pad, taper_solid])
+        paddle_world = paddle_local.rotate(b3d.Axis.X, pose.dice_wrist_roll_deg).move(
+            b3d.Location((pivot_x, 0.0, pivot_z))
+        )
+        clamp_items.append(
+            PartItem(
+                name=f"dice_clamp_{side}",
+                group="dice_rotator",
+                urdf_link=f"dice_clamp_{side}_link",
+                shape=paddle_world,
+                density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+                rgba=(0.24, 0.72, 0.52, 1.0),
+            )
+        )
 
     return [
         PartItem(
             name="dice_tower",
             group="dice_rotator",
-            urdf_link="dice_rotator_link",
+            urdf_link="dice_tower_link",
             shape=tower,
             density_kg_m3=spec.DENSITY_HOLLOW_ALUMINUM_KG_M3,
-            rgba=(0.18, 0.56, 0.40, 1.0),
+            rgba=(0.16, 0.50, 0.36, 1.0),
         ),
         PartItem(
-            name="dice_clamp",
+            name="dice_lift_motor",
             group="dice_rotator",
-            urdf_link="dice_rotator_link",
-            shape=clamp_world,
-            density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
-            rgba=(0.24, 0.72, 0.52, 1.0),
+            urdf_link="dice_tower_link",
+            shape=lift_motor,
+            density_kg_m3=spec.DENSITY_STEEL_KG_M3,
+            target_mass_kg=spec.MASS_DICE_LIFT_MOTOR_KG,
+            rgba=(0.42, 0.46, 0.50, 1.0),
         ),
+        PartItem(
+            name="dice_camera_mount",
+            group="dice_rotator",
+            urdf_link="dice_camera_link",
+            shape=cam_world,
+            density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+            rgba=(0.18, 0.22, 0.28, 1.0),
+        ),
+        PartItem(
+            name="dice_lift_carriage",
+            group="dice_rotator",
+            urdf_link="dice_lift_link",
+            shape=carriage,
+            density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+            rgba=(0.20, 0.62, 0.44, 1.0),
+        ),
+        PartItem(
+            name="dice_roll_motor",
+            group="dice_rotator",
+            urdf_link="dice_lift_link",
+            shape=roll_motor,
+            density_kg_m3=spec.DENSITY_STEEL_KG_M3,
+            target_mass_kg=spec.MASS_DICE_ROLL_MOTOR_KG,
+            rgba=(0.42, 0.46, 0.50, 1.0),
+        ),
+        PartItem(
+            name="dice_wrist_bar",
+            group="dice_rotator",
+            urdf_link="dice_wrist_link",
+            shape=wrist_world,
+            density_kg_m3=spec.DENSITY_3D_PRINT_RESIN_KG_M3,
+            rgba=(0.22, 0.68, 0.48, 1.0),
+        ),
+        PartItem(
+            name="dice_clamp_servo",
+            group="dice_rotator",
+            urdf_link="dice_wrist_link",
+            shape=clamp_servo_world,
+            density_kg_m3=spec.DENSITY_PETG_KG_M3,
+            target_mass_kg=spec.MASS_DICE_CLAMP_SERVO_KG,
+            rgba=(0.30, 0.34, 0.38, 1.0),
+        ),
+        *clamp_items,
     ]
 
 

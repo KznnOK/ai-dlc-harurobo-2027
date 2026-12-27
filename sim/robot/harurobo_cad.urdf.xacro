@@ -131,7 +131,7 @@
     <dynamics damping="0.05" friction="0.02"/>
   </joint>
 
-  <!-- Symmetric left (+Y) and right (-Y) clamp jaws: q = 0 closed, q > 0 open outward -->
+  <!-- Symmetric left (+Y) and right (-Y) curved clamp jaws: q < 0 squeeze, q = 0 nominal closed, q > 0 open outward -->
   <xacro:cad_mesh_link
     name="herbicide_clamp_left_link"
     material="cad_catapult"
@@ -152,9 +152,13 @@
       xyz="${cad_herbicide_clamp_hinge_x} ${cad_herbicide_clamp_hinge_y} ${cad_herbicide_clamp_hinge_z}"
       rpy="0 ${cad_herbicide_clamp_hinge_pitch_rad} 0"/>
     <axis xyz="0 0 -1"/>
-    <limit lower="0.0" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
+    <limit lower="${cad_herbicide_clamp_lower_rad}" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
     <dynamics damping="0.02" friction="0.01"/>
   </joint>
+  <gazebo reference="herbicide_clamp_left_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+  </gazebo>
 
   <xacro:cad_mesh_link
     name="herbicide_clamp_right_link"
@@ -176,9 +180,13 @@
       xyz="${cad_herbicide_clamp_hinge_x} ${-cad_herbicide_clamp_hinge_y} ${cad_herbicide_clamp_hinge_z}"
       rpy="0 ${cad_herbicide_clamp_hinge_pitch_rad} 0"/>
     <axis xyz="0 0 1"/>
-    <limit lower="0.0" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
+    <limit lower="${cad_herbicide_clamp_lower_rad}" upper="${cad_herbicide_clamp_open_rad}" effort="5.0" velocity="8.0"/>
     <dynamics damping="0.02" friction="0.01"/>
   </joint>
+  <gazebo reference="herbicide_clamp_right_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+  </gazebo>
 
   <!-- === Dual 3-Bottle Neck-Hook Sakura Hands (Z-lift + lateral slide + 6 independent U-forks) === -->
 
@@ -432,24 +440,146 @@
     <limit lower="0.0" upper="${cad_sakura_fork_retract_stroke}" effort="20.0" velocity="0.5"/>
   </joint>
 
+  <!-- === Mechanism 3 (-X Rear): 3-Axis Wrist-Roll Dice Rotation Mechanism + Rear Camera === -->
   <xacro:cad_mesh_link
-    name="dice_rotator_link"
+    name="dice_tower_link"
     material="cad_dice"
-    mass="${cad_dice_rotator_link_mass}"
-    cog_x="${cad_dice_rotator_link_cog_x}"
-    cog_y="${cad_dice_rotator_link_cog_y}"
-    cog_z="${cad_dice_rotator_link_cog_z}"
-    ixx="${cad_dice_rotator_link_ixx}"
-    iyy="${cad_dice_rotator_link_iyy}"
-    izz="${cad_dice_rotator_link_izz}"
-    ixy="${cad_dice_rotator_link_ixy}"
-    ixz="${cad_dice_rotator_link_ixz}"
-    iyz="${cad_dice_rotator_link_iyz}"/>
-  <joint name="base_to_dice_rotator" type="fixed">
+    mass="${cad_dice_tower_link_mass}"
+    cog_x="${cad_dice_tower_link_cog_x}"
+    cog_y="${cad_dice_tower_link_cog_y}"
+    cog_z="${cad_dice_tower_link_cog_z}"
+    ixx="${cad_dice_tower_link_ixx}"
+    iyy="${cad_dice_tower_link_iyy}"
+    izz="${cad_dice_tower_link_izz}"
+    ixy="${cad_dice_tower_link_ixy}"
+    ixz="${cad_dice_tower_link_ixz}"
+    iyz="${cad_dice_tower_link_iyz}"/>
+  <joint name="base_to_dice_tower" type="fixed">
     <parent link="base_link"/>
-    <child link="dice_rotator_link"/>
+    <child link="dice_tower_link"/>
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
+
+  <!-- Rear-facing pre-approach camera optical frame (+X points along -X pitched downward) -->
+  <xacro:cad_mesh_link
+    name="dice_camera_link"
+    material="cad_chassis"
+    mass="${cad_dice_camera_link_mass}"
+    cog_x="${cad_dice_camera_link_cog_x}"
+    cog_y="${cad_dice_camera_link_cog_y}"
+    cog_z="${cad_dice_camera_link_cog_z}"
+    ixx="${cad_dice_camera_link_ixx}"
+    iyy="${cad_dice_camera_link_iyy}"
+    izz="${cad_dice_camera_link_izz}"
+    ixy="${cad_dice_camera_link_ixy}"
+    ixz="${cad_dice_camera_link_ixz}"
+    iyz="${cad_dice_camera_link_iyz}"/>
+  <joint name="dice_tower_to_camera" type="fixed">
+    <parent link="dice_tower_link"/>
+    <child link="dice_camera_link"/>
+    <origin
+      xyz="${cad_dice_camera_x} ${cad_dice_camera_y} ${cad_dice_camera_z}"
+      rpy="0 ${cad_dice_camera_pitch_rad} ${pi_val}"/>
+  </joint>
+
+  <!-- Axis 1: Z-lift prismatic joint (axis="0 0 1"; q=0 stowed, q=-0.040 lift_rotate, q=-0.110 grasp) -->
+  <xacro:cad_mesh_link
+    name="dice_lift_link"
+    material="cad_dice"
+    mass="${cad_dice_lift_link_mass}"
+    cog_x="${cad_dice_lift_link_cog_x}"
+    cog_y="${cad_dice_lift_link_cog_y}"
+    cog_z="${cad_dice_lift_link_cog_z}"
+    ixx="${cad_dice_lift_link_ixx}"
+    iyy="${cad_dice_lift_link_iyy}"
+    izz="${cad_dice_lift_link_izz}"
+    ixy="${cad_dice_lift_link_ixy}"
+    ixz="${cad_dice_lift_link_ixz}"
+    iyz="${cad_dice_lift_link_iyz}"/>
+  <joint name="dice_lift_joint" type="prismatic">
+    <parent link="dice_tower_link"/>
+    <child link="dice_lift_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="${cad_dice_z_lift_lower}" upper="${cad_dice_z_lift_upper}" effort="40.0" velocity="0.4"/>
+    <dynamics damping="0.5" friction="0.1"/>
+  </joint>
+
+  <!-- Axis 2: X-axis wrist roll revolute joint (axis="1 0 0"; [-185, +185] deg about dice center) -->
+  <xacro:cad_mesh_link
+    name="dice_wrist_link"
+    material="cad_dice"
+    mass="${cad_dice_wrist_link_mass}"
+    cog_x="${cad_dice_wrist_link_cog_x}"
+    cog_y="${cad_dice_wrist_link_cog_y}"
+    cog_z="${cad_dice_wrist_link_cog_z}"
+    ixx="${cad_dice_wrist_link_ixx}"
+    iyy="${cad_dice_wrist_link_iyy}"
+    izz="${cad_dice_wrist_link_izz}"
+    ixy="${cad_dice_wrist_link_ixy}"
+    ixz="${cad_dice_wrist_link_ixz}"
+    iyz="${cad_dice_wrist_link_iyz}"/>
+  <joint name="dice_wrist_roll_joint" type="revolute">
+    <parent link="dice_lift_link"/>
+    <child link="dice_wrist_link"/>
+    <origin xyz="${cad_dice_wrist_x} 0 ${cad_dice_stowed_pivot_z}" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="${cad_dice_wrist_roll_lower}" upper="${cad_dice_wrist_roll_upper}" effort="10.0" velocity="6.0"/>
+    <dynamics damping="0.05" friction="0.02"/>
+  </joint>
+
+  <!-- Axis 3: Symmetric parallel clamp paddles (q<0 squeeze to 138 mm, q=0 nominal 151 mm, q>0 open to 201 mm) -->
+  <xacro:cad_mesh_link
+    name="dice_clamp_left_link"
+    material="cad_dice"
+    mass="${cad_dice_clamp_left_link_mass}"
+    cog_x="${cad_dice_clamp_left_link_cog_x}"
+    cog_y="${cad_dice_clamp_left_link_cog_y}"
+    cog_z="${cad_dice_clamp_left_link_cog_z}"
+    ixx="${cad_dice_clamp_left_link_ixx}"
+    iyy="${cad_dice_clamp_left_link_iyy}"
+    izz="${cad_dice_clamp_left_link_izz}"
+    ixy="${cad_dice_clamp_left_link_ixy}"
+    ixz="${cad_dice_clamp_left_link_ixz}"
+    iyz="${cad_dice_clamp_left_link_iyz}"/>
+  <joint name="dice_clamp_left_joint" type="prismatic">
+    <parent link="dice_wrist_link"/>
+    <child link="dice_clamp_left_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="${cad_dice_clamp_lower}" upper="${cad_dice_clamp_upper}" effort="20.0" velocity="0.4"/>
+    <dynamics damping="0.2" friction="0.05"/>
+  </joint>
+  <gazebo reference="dice_clamp_left_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+  </gazebo>
+
+  <xacro:cad_mesh_link
+    name="dice_clamp_right_link"
+    material="cad_dice"
+    mass="${cad_dice_clamp_right_link_mass}"
+    cog_x="${cad_dice_clamp_right_link_cog_x}"
+    cog_y="${cad_dice_clamp_right_link_cog_y}"
+    cog_z="${cad_dice_clamp_right_link_cog_z}"
+    ixx="${cad_dice_clamp_right_link_ixx}"
+    iyy="${cad_dice_clamp_right_link_iyy}"
+    izz="${cad_dice_clamp_right_link_izz}"
+    ixy="${cad_dice_clamp_right_link_ixy}"
+    ixz="${cad_dice_clamp_right_link_ixz}"
+    iyz="${cad_dice_clamp_right_link_iyz}"/>
+  <joint name="dice_clamp_right_joint" type="prismatic">
+    <parent link="dice_wrist_link"/>
+    <child link="dice_clamp_right_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="${cad_dice_clamp_lower}" upper="${cad_dice_clamp_upper}" effort="20.0" velocity="0.4"/>
+    <dynamics damping="0.2" friction="0.05"/>
+  </joint>
+  <gazebo reference="dice_clamp_right_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+  </gazebo>
 
   <!-- === 4-wheel 45-deg X-configuration omni wheels === -->
   <xacro:macro name="cad_omni_wheel" params="name x y yaw_rad">

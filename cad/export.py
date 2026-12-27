@@ -21,6 +21,7 @@ from cad.assembly import (
     BoundingBoxMM,
     MassProperties,
     RobotAssembly,
+    build_dice_cube_solid,
     build_herbicide_bottle_solid,
     build_robot_assembly,
     compute_link_mass_properties,
@@ -41,9 +42,9 @@ DEPLOYED_OVERVIEW_POSE = spec.RobotPoseConfig(
     sakura_right_lift_mm=110.0,
     sakura_left_fork_retracted=(True, False, False),
     sakura_right_fork_retracted=(False, True, False),
-    dice_deploy_angle_deg=0.0,
-    dice_lift_mm=95.0,
+    dice_lift_mm=spec.DICE_ROTATE_LIFT_MM,
     dice_wrist_roll_deg=45.0,
+    dice_clamp_open_mm=0.0,
 )
 
 
@@ -200,6 +201,7 @@ def export_inertial_params(
     swing_lower_rad = math.radians(spec.HERBICIDE_STOWED_ANGLE_DEG - spec.HERBICIDE_SWING_ELEV_MAX_DEG)
     swing_upper_rad = math.radians(spec.HERBICIDE_STOWED_ANGLE_DEG - spec.HERBICIDE_SWING_ELEV_MIN_DEG)
     clamp_hinge_pitch_rad = math.radians(spec.HERBICIDE_PICKUP_ANGLE_DEG)
+    clamp_lower_rad = math.radians(spec.HERBICIDE_CLAMP_LOWER_ANGLE_DEG)
     clamp_open_rad = math.radians(spec.HERBICIDE_CLAMP_OPEN_ANGLE_DEG)
 
     xacro_lines = [
@@ -224,10 +226,23 @@ def export_inertial_params(
         f'  <xacro:property name="cad_herbicide_clamp_hinge_y" value="{hinge_l_y * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_herbicide_clamp_hinge_z" value="{hinge_l_z * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_herbicide_clamp_hinge_pitch_rad" value="{clamp_hinge_pitch_rad:.6f}"/>',
+        f'  <xacro:property name="cad_herbicide_clamp_lower_rad" value="{clamp_lower_rad:.6f}"/>',
         f'  <xacro:property name="cad_herbicide_clamp_open_rad" value="{clamp_open_rad:.6f}"/>',
         f'  <xacro:property name="cad_sakura_z_stroke" value="{spec.SAKURA_Z_STROKE_MAX_MM * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_sakura_slide_stroke" value="{spec.SAKURA_SLIDE_STROKE_MAX_MM * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_sakura_fork_retract_stroke" value="{spec.SAKURA_FORK_RETRACT_STROKE_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_dice_z_lift_lower" value="{-spec.DICE_Z_STROKE_MAX_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_dice_z_lift_upper" value="0.000000"/>',
+        f'  <xacro:property name="cad_dice_wrist_x" value="{spec.DICE_WRIST_OFFSET_X_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_dice_stowed_pivot_z" value="{spec.DICE_STOWED_PIVOT_Z_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_dice_wrist_roll_lower" value="{math.radians(spec.DICE_WRIST_ROLL_MIN_DEG):.6f}"/>',
+        f'  <xacro:property name="cad_dice_wrist_roll_upper" value="{math.radians(spec.DICE_WRIST_ROLL_MAX_DEG):.6f}"/>',
+        f'  <xacro:property name="cad_dice_clamp_lower" value="{spec.DICE_CLAMP_STROKE_LOWER_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_dice_clamp_upper" value="{spec.DICE_CLAMP_STROKE_UPPER_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_dice_camera_x" value="{spec.DICE_CAMERA_X_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_dice_camera_y" value="{spec.DICE_CAMERA_Y_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_dice_camera_z" value="{spec.DICE_CAMERA_Z_MM * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_dice_camera_pitch_rad" value="{math.radians(spec.DICE_CAMERA_PITCH_DOWN_DEG):.6f}"/>',
     ]
     for name, mp in sorted(link_mps.items()):
         if name.startswith("wheel_"):
@@ -534,6 +549,154 @@ def export_herbicide_side_svg(
     return svg_path
 
 
+def export_dice_inspection_svg(
+    assembly: RobotAssembly,
+    svg_path: Path,
+    title: str | None = None,
+) -> Path:
+    """Render side (X-Z) and rear (Y-Z) inspection projections with the 150 mm dice cube."""
+    svg_path.parent.mkdir(parents=True, exist_ok=True)
+    dice_cube = build_dice_cube_solid(
+        lift_mm=assembly.pose.dice_lift_mm,
+        wrist_roll_deg=assembly.pose.dice_wrist_roll_deg,
+    )
+    pivot_z = spec.DICE_STOWED_PIVOT_Z_MM - assembly.pose.dice_lift_mm
+    inner_width = spec.DICE_CLAMP_NOMINAL_CLOSED_WIDTH_MM + 2.0 * assembly.pose.dice_clamp_open_mm
+    cube_bb = dice_cube.bounding_box()
+
+    width, height = 1120, 620
+    panel_w, panel_h = 470.0, 440.0
+    z_min, z_max = -25.0, 415.0  # 440 mm span -> 1.0 px/mm
+    x_min, x_max = -460.0, 10.0  # 470 mm span -> 1.0 px/mm
+    y_min, y_max = -235.0, 235.0  # 470 mm span -> 1.0 px/mm
+    scale = min(panel_w / (x_max - x_min), panel_h / (z_max - z_min))
+
+    left_ox, oy = 55.0, 92.0
+    right_ox = 595.0
+
+    def map_xz(x: float, z: float) -> tuple[float, float]:
+        return left_ox + (x - x_min) * scale, oy + (z_max - z) * scale
+
+    def map_yz(y: float, z: float) -> tuple[float, float]:
+        # Rear view looking from -X toward +X: +Y is left, -Y is right (or standard +Y right)
+        return right_ox + (y - y_min) * scale, oy + (z_max - z) * scale
+
+    header = title or f"Dice 3-Axis Wrist-Roll Inspection — {assembly.pose.name}"
+    subtitle = (
+        f"Pivot Z: {pivot_z:.1f} mm | Roll: {assembly.pose.dice_wrist_roll_deg:+.1f} deg | "
+        f"Clamp inner width: {inner_width:.1f} mm | "
+        f"Dice Z_min: {float(cube_bb.min.Z):.1f} mm"
+    )
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+        '<rect width="100%" height="100%" fill="#f8fafc"/>',
+        f'<text x="30" y="34" font-family="monospace" font-size="17" font-weight="bold" fill="#0f172a">{saxutils.escape(header)}</text>',
+        f'<text x="30" y="56" font-family="monospace" font-size="12" fill="#334155">{saxutils.escape(subtitle)}</text>',
+    ]
+
+    for ox, panel_title in (
+        (left_ox, "Side View (X-Z, -X Rear on Left)"),
+        (right_ox, "Rear View (Y-Z, X-Axis Roll Plane)"),
+    ):
+        lines.append(
+            f'<rect x="{ox:.1f}" y="{oy:.1f}" width="{panel_w:.1f}" height="{panel_h:.1f}" '
+            f'fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>'
+        )
+        lines.append(
+            f'<text x="{ox + panel_w / 2.0:.1f}" y="{oy - 10:.1f}" text-anchor="middle" '
+            f'font-family="monospace" font-size="13" font-weight="bold" fill="#1e293b">{saxutils.escape(panel_title)}</text>'
+        )
+        # Floor line z = 0
+        _, fy0 = map_xz(0.0, 0.0)
+        lines.append(f'<line x1="{ox:.1f}" y1="{fy0:.1f}" x2="{ox + panel_w:.1f}" y2="{fy0:.1f}" stroke="#0f172a" stroke-width="1.6"/>')
+        # 20 mm minimum rotation floor clearance reference
+        _, cy20 = map_xz(0.0, spec.DICE_ROTATE_FLOOR_CLEARANCE_MIN_MM)
+        lines.append(
+            f'<line x1="{ox:.1f}" y1="{cy20:.1f}" x2="{ox + panel_w:.1f}" y2="{cy20:.1f}" '
+            f'stroke="#f59e0b" stroke-width="1.0" stroke-dasharray="4,3"/>'
+        )
+        # z = 110 mm lower-tier boundary
+        _, ty110 = map_xz(0.0, spec.LOWER_TIER_Z_MAX_MM)
+        lines.append(
+            f'<line x1="{ox:.1f}" y1="{ty110:.1f}" x2="{ox + panel_w:.1f}" y2="{ty110:.1f}" '
+            f'stroke="#3b82f6" stroke-width="1.0" stroke-dasharray="5,4"/>'
+        )
+
+    def _emit_both(shape: b3d.Shape, stroke: str, sw: float, op: float, clip_rear: bool = False) -> None:
+        for edge in shape.edges():
+            pts_3d = _sample_edge_3d(edge, samples=8)
+            if len(pts_3d) < 2:
+                continue
+            # Side X-Z panel (skip edges completely outside panel X range)
+            if any(x_min <= px <= x_max for px, _, _ in pts_3d):
+                coords_xz = " ".join(f"{map_xz(px, pz)[0]:.1f},{map_xz(px, pz)[1]:.1f}" for px, _, pz in pts_3d)
+                lines.append(
+                    f'<polyline points="{coords_xz}" fill="none" stroke="{stroke}" '
+                    f'stroke-width="{sw:.2f}" stroke-opacity="{op:.2f}"/>'
+                )
+            # Rear Y-Z panel (optionally restrict to rear subassemblies for readability)
+            if not clip_rear or any(px <= -160.0 for px, _, _ in pts_3d):
+                if any(y_min <= py <= y_max for _, py, _ in pts_3d):
+                    coords_yz = " ".join(f"{map_yz(py, pz)[0]:.1f},{map_yz(py, pz)[1]:.1f}" for _, py, pz in pts_3d)
+                    lines.append(
+                        f'<polyline points="{coords_yz}" fill="none" stroke="{stroke}" '
+                        f'stroke-width="{sw:.2f}" stroke-opacity="{op:.2f}"/>'
+                    )
+
+    for part in assembly.parts:
+        if part.group == "dice_rotator":
+            continue
+        _emit_both(part.shape, "#94a3b8", 0.65, 0.35, clip_rear=True)
+
+    dice_styles = {
+        "dice_tower": ("#334155", 1.15, 0.85),
+        "dice_lift_motor": ("#475569", 1.0, 0.80),
+        "dice_camera_mount": ("#1e293b", 1.4, 0.95),
+        "dice_lift_carriage": ("#0f766e", 1.25, 0.90),
+        "dice_roll_motor": ("#475569", 1.0, 0.85),
+        "dice_wrist_bar": ("#059669", 1.45, 0.95),
+        "dice_clamp_servo": ("#334155", 1.0, 0.85),
+        "dice_clamp_left": ("#10b981", 1.7, 1.0),
+        "dice_clamp_right": ("#047857", 1.7, 1.0),
+    }
+    for part in assembly.parts_by_group("dice_rotator"):
+        stroke, sw, op = dice_styles.get(part.name, ("#059669", 1.4, 0.95))
+        _emit_both(part.shape, stroke, sw, op, clip_rear=False)
+
+    # 150 mm sponge dice cube highlighted in crimson/red
+    _emit_both(dice_cube, "#dc2626", 1.9, 1.0, clip_rear=False)
+
+    # Roll axis centerline markers
+    rx_s, rz_s = map_xz(spec.DICE_WRIST_OFFSET_X_MM, pivot_z)
+    lines.append(f'<circle cx="{rx_s:.1f}" cy="{rz_s:.1f}" r="4.5" fill="#ef4444" stroke="#0f172a" stroke-width="1.2"/>')
+    ry_r, rz_r = map_yz(0.0, pivot_z)
+    lines.append(f'<circle cx="{ry_r:.1f}" cy="{rz_r:.1f}" r="4.5" fill="#ef4444" stroke="#0f172a" stroke-width="1.2"/>')
+
+    # Camera downward sightline in side view
+    cam_x0, cam_z0 = map_xz(spec.DICE_CAMERA_X_MM, spec.DICE_CAMERA_Z_MM)
+    sight_len = 220.0
+    pitch_rad = math.radians(spec.DICE_CAMERA_PITCH_DOWN_DEG)
+    cam_x1, cam_z1 = map_xz(
+        spec.DICE_CAMERA_X_MM - sight_len * math.cos(pitch_rad),
+        spec.DICE_CAMERA_Z_MM - sight_len * math.sin(pitch_rad),
+    )
+    lines.append(
+        f'<line x1="{cam_x0:.1f}" y1="{cam_z0:.1f}" x2="{cam_x1:.1f}" y2="{cam_z1:.1f}" '
+        f'stroke="#6366f1" stroke-width="1.2" stroke-dasharray="6,4"/>'
+    )
+
+    lines.append(
+        f'<text x="55" y="{height - 32}" font-family="monospace" font-size="11" fill="#334155">'
+        "Green: 3-Axis Dice Wrist-Roll &amp; Paddles | Red: 150 mm Dice Cube | "
+        "Dashed Indigo: Camera Sightline | Dashed Amber: z=20 mm | Dashed Blue: z=110 mm"
+        "</text>"
+    )
+    lines.append("</svg>")
+    svg_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return svg_path
+
+
 def export_all(output_dir: Path) -> dict[str, Path]:
     """Run full CAD export pipeline: STL meshes, STEP assemblies, inertial YAML/Xacro, SVGs."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -541,6 +704,8 @@ def export_all(output_dir: Path) -> dict[str, Path]:
     deployed = build_robot_assembly(DEPLOYED_OVERVIEW_POSE)
     pickup = build_robot_assembly("herbicide_pickup")
     windup = build_robot_assembly("herbicide_windup")
+    dice_grasp = build_robot_assembly("dice_grasp_closed")
+    dice_rot45 = build_robot_assembly("dice_rotate_45")
 
     outputs: dict[str, Path] = {}
     stl_map = export_stl_meshes(stowed, output_dir / "meshes")
@@ -569,6 +734,16 @@ def export_all(output_dir: Path) -> dict[str, Path]:
         windup,
         output_dir / "herbicide_windup_with_bottle.svg",
         title="Herbicide Windup (Clamp Pre-Opened) with Seated 3-Tier Bottle",
+    )
+    outputs["svg_dice_grasp"] = export_dice_inspection_svg(
+        dice_grasp,
+        output_dir / "dice_grasp_with_cube.svg",
+        title="Dice Grasp (Nominal Closed 151 mm, z=75 mm) with 150 mm Cube",
+    )
+    outputs["svg_dice_rotate_45deg"] = export_dice_inspection_svg(
+        dice_rot45,
+        output_dir / "dice_rotate_45deg_with_cube.svg",
+        title="Dice Lift & Rotate (45 deg, z=145 mm) with 150 mm Cube",
     )
     return outputs
 
