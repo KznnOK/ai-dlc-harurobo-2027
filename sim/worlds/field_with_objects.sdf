@@ -1034,24 +1034,24 @@
     </model>
     <model name="red_sakura_01">
       <static>false</static>
-      <pose>0.1213 4.8340 0.1035 0 0 0.0000</pose>
+      <pose>0.1213 4.8340 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_01_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_01_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1070,8 +1070,8 @@
         <visual name="red_sakura_01_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1084,24 +1084,24 @@
     </model>
     <model name="red_sakura_02">
       <static>false</static>
-      <pose>0.2880 4.8340 0.1035 0 0 0.0000</pose>
+      <pose>0.2880 4.8340 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_02_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_02_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1120,8 +1120,8 @@
         <visual name="red_sakura_02_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1134,24 +1134,24 @@
     </model>
     <model name="red_sakura_03">
       <static>false</static>
-      <pose>0.4547 4.8340 0.1035 0 0 0.0000</pose>
+      <pose>0.4547 4.8340 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_03_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_03_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1170,8 +1170,8 @@
         <visual name="red_sakura_03_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1184,24 +1184,24 @@
     </model>
     <model name="red_sakura_04">
       <static>false</static>
-      <pose>0.1213 5.0540 0.1035 0 0 0.0000</pose>
+      <pose>0.1213 5.0540 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_04_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_04_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1220,8 +1220,8 @@
         <visual name="red_sakura_04_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1234,24 +1234,24 @@
     </model>
     <model name="red_sakura_05">
       <static>false</static>
-      <pose>0.2880 5.0540 0.1035 0 0 0.0000</pose>
+      <pose>0.2880 5.0540 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_05_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_05_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1270,8 +1270,8 @@
         <visual name="red_sakura_05_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1284,24 +1284,24 @@
     </model>
     <model name="red_sakura_06">
       <static>false</static>
-      <pose>0.4547 5.0540 0.1035 0 0 0.0000</pose>
+      <pose>0.4547 5.0540 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_06_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_06_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1320,8 +1320,8 @@
         <visual name="red_sakura_06_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1334,24 +1334,24 @@
     </model>
     <model name="red_sakura_07">
       <static>false</static>
-      <pose>0.1213 5.2740 0.1035 0 0 0.0000</pose>
+      <pose>0.1213 5.2740 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_07_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_07_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1370,8 +1370,8 @@
         <visual name="red_sakura_07_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1384,24 +1384,24 @@
     </model>
     <model name="red_sakura_08">
       <static>false</static>
-      <pose>0.2880 5.2740 0.1035 0 0 0.0000</pose>
+      <pose>0.2880 5.2740 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_08_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_08_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1420,8 +1420,8 @@
         <visual name="red_sakura_08_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1434,24 +1434,24 @@
     </model>
     <model name="red_sakura_09">
       <static>false</static>
-      <pose>0.4547 5.2740 0.1035 0 0 0.0000</pose>
+      <pose>0.4547 5.2740 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_09_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_09_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1470,8 +1470,8 @@
         <visual name="red_sakura_09_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1484,24 +1484,24 @@
     </model>
     <model name="red_sakura_10">
       <static>false</static>
-      <pose>0.1213 5.4940 0.1035 0 0 0.0000</pose>
+      <pose>0.1213 5.4940 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_10_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_10_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1520,8 +1520,8 @@
         <visual name="red_sakura_10_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1534,24 +1534,24 @@
     </model>
     <model name="red_sakura_11">
       <static>false</static>
-      <pose>0.2880 5.4940 0.1035 0 0 0.0000</pose>
+      <pose>0.2880 5.4940 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_11_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_11_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1570,8 +1570,8 @@
         <visual name="red_sakura_11_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1584,24 +1584,24 @@
     </model>
     <model name="red_sakura_12">
       <static>false</static>
-      <pose>0.4547 5.4940 0.1035 0 0 0.0000</pose>
+      <pose>0.4547 5.4940 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_12_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_12_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1620,8 +1620,8 @@
         <visual name="red_sakura_12_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1634,24 +1634,24 @@
     </model>
     <model name="red_sakura_13">
       <static>false</static>
-      <pose>0.1213 5.7140 0.1035 0 0 0.0000</pose>
+      <pose>0.1213 5.7140 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_13_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_13_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1670,8 +1670,8 @@
         <visual name="red_sakura_13_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1684,24 +1684,24 @@
     </model>
     <model name="red_sakura_14">
       <static>false</static>
-      <pose>0.2880 5.7140 0.1035 0 0 0.0000</pose>
+      <pose>0.2880 5.7140 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_14_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_14_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1720,8 +1720,8 @@
         <visual name="red_sakura_14_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -1734,24 +1734,24 @@
     </model>
     <model name="red_sakura_15">
       <static>false</static>
-      <pose>0.4547 5.7140 0.1035 0 0 0.0000</pose>
+      <pose>0.4547 5.7140 0.1085 0 0 0.0000</pose>
       <link name="red_sakura_15_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="red_sakura_15_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -1770,8 +1770,8 @@
         <visual name="red_sakura_15_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2232,24 +2232,24 @@
     </model>
     <model name="blue_sakura_01">
       <static>false</static>
-      <pose>6.8787 4.8340 0.1035 0 0 0.0000</pose>
+      <pose>6.8787 4.8340 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_01_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_01_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2268,8 +2268,8 @@
         <visual name="blue_sakura_01_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2282,24 +2282,24 @@
     </model>
     <model name="blue_sakura_02">
       <static>false</static>
-      <pose>6.7120 4.8340 0.1035 0 0 0.0000</pose>
+      <pose>6.7120 4.8340 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_02_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_02_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2318,8 +2318,8 @@
         <visual name="blue_sakura_02_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2332,24 +2332,24 @@
     </model>
     <model name="blue_sakura_03">
       <static>false</static>
-      <pose>6.5453 4.8340 0.1035 0 0 0.0000</pose>
+      <pose>6.5453 4.8340 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_03_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_03_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2368,8 +2368,8 @@
         <visual name="blue_sakura_03_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2382,24 +2382,24 @@
     </model>
     <model name="blue_sakura_04">
       <static>false</static>
-      <pose>6.8787 5.0540 0.1035 0 0 0.0000</pose>
+      <pose>6.8787 5.0540 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_04_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_04_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2418,8 +2418,8 @@
         <visual name="blue_sakura_04_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2432,24 +2432,24 @@
     </model>
     <model name="blue_sakura_05">
       <static>false</static>
-      <pose>6.7120 5.0540 0.1035 0 0 0.0000</pose>
+      <pose>6.7120 5.0540 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_05_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_05_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2468,8 +2468,8 @@
         <visual name="blue_sakura_05_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2482,24 +2482,24 @@
     </model>
     <model name="blue_sakura_06">
       <static>false</static>
-      <pose>6.5453 5.0540 0.1035 0 0 0.0000</pose>
+      <pose>6.5453 5.0540 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_06_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_06_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2518,8 +2518,8 @@
         <visual name="blue_sakura_06_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2532,24 +2532,24 @@
     </model>
     <model name="blue_sakura_07">
       <static>false</static>
-      <pose>6.8787 5.2740 0.1035 0 0 0.0000</pose>
+      <pose>6.8787 5.2740 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_07_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_07_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2568,8 +2568,8 @@
         <visual name="blue_sakura_07_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2582,24 +2582,24 @@
     </model>
     <model name="blue_sakura_08">
       <static>false</static>
-      <pose>6.7120 5.2740 0.1035 0 0 0.0000</pose>
+      <pose>6.7120 5.2740 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_08_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_08_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2618,8 +2618,8 @@
         <visual name="blue_sakura_08_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2632,24 +2632,24 @@
     </model>
     <model name="blue_sakura_09">
       <static>false</static>
-      <pose>6.5453 5.2740 0.1035 0 0 0.0000</pose>
+      <pose>6.5453 5.2740 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_09_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_09_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2668,8 +2668,8 @@
         <visual name="blue_sakura_09_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2682,24 +2682,24 @@
     </model>
     <model name="blue_sakura_10">
       <static>false</static>
-      <pose>6.8787 5.4940 0.1035 0 0 0.0000</pose>
+      <pose>6.8787 5.4940 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_10_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_10_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2718,8 +2718,8 @@
         <visual name="blue_sakura_10_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2732,24 +2732,24 @@
     </model>
     <model name="blue_sakura_11">
       <static>false</static>
-      <pose>6.7120 5.4940 0.1035 0 0 0.0000</pose>
+      <pose>6.7120 5.4940 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_11_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_11_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2768,8 +2768,8 @@
         <visual name="blue_sakura_11_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2782,24 +2782,24 @@
     </model>
     <model name="blue_sakura_12">
       <static>false</static>
-      <pose>6.5453 5.4940 0.1035 0 0 0.0000</pose>
+      <pose>6.5453 5.4940 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_12_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_12_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2818,8 +2818,8 @@
         <visual name="blue_sakura_12_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2832,24 +2832,24 @@
     </model>
     <model name="blue_sakura_13">
       <static>false</static>
-      <pose>6.8787 5.7140 0.1035 0 0 0.0000</pose>
+      <pose>6.8787 5.7140 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_13_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_13_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2868,8 +2868,8 @@
         <visual name="blue_sakura_13_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2882,24 +2882,24 @@
     </model>
     <model name="blue_sakura_14">
       <static>false</static>
-      <pose>6.7120 5.7140 0.1035 0 0 0.0000</pose>
+      <pose>6.7120 5.7140 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_14_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_14_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2918,8 +2918,8 @@
         <visual name="blue_sakura_14_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
@@ -2932,24 +2932,24 @@
     </model>
     <model name="blue_sakura_15">
       <static>false</static>
-      <pose>6.5453 5.7140 0.1035 0 0 0.0000</pose>
+      <pose>6.5453 5.7140 0.1085 0 0 0.0000</pose>
       <link name="blue_sakura_15_link">
         <inertial>
           <mass>0.1500</mass>
           <inertia>
-            <ixx>0.00056615</ixx>
+            <ixx>0.00061990</ixx>
             <ixy>0.0</ixy>
             <ixz>0.0</ixz>
-            <iyy>0.00056615</iyy>
+            <iyy>0.00061990</iyy>
             <iyz>0.0</iyz>
-            <izz>0.00008168</izz>
+            <izz>0.00008417</izz>
           </inertia>
         </inertial>
         <collision name="blue_sakura_15_collision">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <surface>
@@ -2968,8 +2968,8 @@
         <visual name="blue_sakura_15_visual">
           <geometry>
             <cylinder>
-              <radius>0.0330</radius>
-              <length>0.2050</length>
+              <radius>0.0335</radius>
+              <length>0.2150</length>
             </cylinder>
           </geometry>
           <material>
