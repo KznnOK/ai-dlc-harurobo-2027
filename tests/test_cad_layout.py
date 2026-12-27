@@ -52,6 +52,12 @@ ALL_POSE_NAMES = [
     "sakura_deployed",
     "sakura_partial_release",
     "dice_deployed",
+    "dice_grasp_open",
+    "dice_grasp_closed",
+    "dice_rotate_0",
+    "dice_rotate_45",
+    "dice_rotate_90",
+    "dice_rotate_180",
     "herbicide_pickup",
     "herbicide_windup",
     "herbicide_release",
@@ -179,7 +185,12 @@ def test_all_urdf_link_inertia_tensors_are_positive_definite(stowed_assembly) ->
         "sakura_fork_right_0_link",
         "sakura_fork_right_1_link",
         "sakura_fork_right_2_link",
-        "dice_rotator_link",
+        "dice_tower_link",
+        "dice_camera_link",
+        "dice_lift_link",
+        "dice_wrist_link",
+        "dice_clamp_left_link",
+        "dice_clamp_right_link",
     }
     assert set(link_mps.keys()) == expected_links
     for link_name, mp in link_mps.items():
@@ -441,11 +452,95 @@ def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> 
     assert open1_dot > 0.0 and open2_dot > 0.0, "Release tangent must exit cleanly through open side"
 
 
+def test_dice_grasp_zero_penetration_and_rotation_floor_clearance(all_assemblies) -> None:
+    """Verify 150 mm dice zero penetration at grasp, open width tolerance, and >= 20 mm floor clearance at 45 deg roll."""
+    from cad import spec
+    from cad.assembly import (
+        build_dice_cube_solid,
+        compute_shape_intersection_volume_mm3,
+    )
+
+    # 1. Floor dice cube at grasp_closed (nominal 151 mm inner width): rests on floor, 0 mm^3 penetration
+    grasp_closed = all_assemblies["dice_grasp_closed"]
+    floor_cube = build_dice_cube_solid(lift_mm=spec.DICE_GRASP_LIFT_MM, wrist_roll_deg=0.0)
+    cbb = floor_cube.bounding_box()
+    assert abs(float(cbb.min.Z)) <= 0.2, f"Floor dice cube not resting on floor: zmin={cbb.min.Z:.2f}"
+    assert abs(float(cbb.max.Z) - spec.DICE_SIDE_MM) <= 0.2
+
+    for part in grasp_closed.parts:
+        vol = compute_shape_intersection_volume_mm3(part.shape, floor_cube)
+        assert vol < spec.INTERFERENCE_TOLERANCE_MM3, (
+            f"dice_grasp_closed: {part.name} penetrates 150 mm dice by {vol:.3f} mm^3"
+        )
+
+    # Verify paddle geometry (90..110 mm X depth, 85..100 mm Z height, wraps past cube center X)
+    pad_l_bb = grasp_closed.part_by_name("dice_clamp_left").shape.bounding_box()
+    pad_r_bb = grasp_closed.part_by_name("dice_clamp_right").shape.bounding_box()
+    closed_inner_width = float(pad_l_bb.min.Y) - float(pad_r_bb.max.Y)
+    assert abs(closed_inner_width - spec.DICE_CLAMP_NOMINAL_CLOSED_WIDTH_MM) <= 0.2
+    assert 90.0 <= float(pad_l_bb.max.X) - float(pad_l_bb.min.X) <= 110.0
+    assert 85.0 <= float(pad_l_bb.max.Z) - float(pad_l_bb.min.Z) <= 100.0
+    assert float(pad_l_bb.min.X) < spec.DICE_CUBE_CENTER_X_MM, (
+        "Closed paddles must reach past the dice cube X center for stable clamping"
+    )
+    assert float(pad_l_bb.min.Z) >= 20.0, "Grasp paddles must stay clear of floor z=0"
+
+    # 2. Grasp open pose: inner width in [195, 210] mm and zero penetration with floor cube
+    grasp_open = all_assemblies["dice_grasp_open"]
+    open_l_bb = grasp_open.part_by_name("dice_clamp_left").shape.bounding_box()
+    open_r_bb = grasp_open.part_by_name("dice_clamp_right").shape.bounding_box()
+    open_inner_width = float(open_l_bb.min.Y) - float(open_r_bb.max.Y)
+    assert 195.0 <= open_inner_width <= 210.0, (
+        f"Full-open dice clamp inner width {open_inner_width:.1f} mm outside [195, 210] mm"
+    )
+    for part in grasp_open.parts:
+        vol = compute_shape_intersection_volume_mm3(part.shape, floor_cube)
+        assert vol < spec.INTERFERENCE_TOLERANCE_MM3, (
+            f"dice_grasp_open: {part.name} penetrates 150 mm dice by {vol:.3f} mm^3"
+        )
+
+    # 3. Lift & rotate poses (0, 45, 90, 180 deg): 0 mm^3 penetration & >= 20 mm floor clearance
+    for pose_name, roll_deg in (
+        ("dice_rotate_0", 0.0),
+        ("dice_rotate_45", 45.0),
+        ("dice_rotate_90", 90.0),
+        ("dice_rotate_180", 180.0),
+    ):
+        rot_asm = all_assemblies[pose_name]
+        rot_cube = build_dice_cube_solid(lift_mm=spec.DICE_ROTATE_LIFT_MM, wrist_roll_deg=roll_deg)
+        rbb = rot_cube.bounding_box()
+        assert float(rbb.min.Z) >= spec.DICE_ROTATE_FLOOR_CLEARANCE_MIN_MM, (
+            f"{pose_name}: rotated dice z_min={rbb.min.Z:.2f} mm < "
+            f"{spec.DICE_ROTATE_FLOOR_CLEARANCE_MIN_MM} mm floor clearance"
+        )
+        for part in rot_asm.parts:
+            vol = compute_shape_intersection_volume_mm3(part.shape, rot_cube)
+            assert vol < spec.INTERFERENCE_TOLERANCE_MM3, (
+                f"{pose_name}: {part.name} penetrates rotated 150 mm dice by {vol:.3f} mm^3"
+            )
+        for part_name in ("dice_wrist_bar", "dice_clamp_servo", "dice_clamp_left", "dice_clamp_right"):
+            pbb = rot_asm.part_by_name(part_name).shape.bounding_box()
+            assert float(pbb.min.Z) >= spec.DICE_ROTATE_FLOOR_CLEARANCE_MIN_MM, (
+                f"{pose_name}: {part_name} z_min={pbb.min.Z:.2f} mm < "
+                f"{spec.DICE_ROTATE_FLOOR_CLEARANCE_MIN_MM} mm floor clearance"
+            )
+
+
 def test_transform_shape_to_link_frame_is_non_mutating(stowed_assembly) -> None:
     """transform_shape_to_link_frame must not mutate caller-owned PartItem shapes in-place."""
     from cad.assembly import transform_shape_to_link_frame
 
-    for part_name in ("herbicide_swing_arm", "herbicide_cradle", "herbicide_clamp_left", "herbicide_clamp_right"):
+    for part_name in (
+        "herbicide_swing_arm",
+        "herbicide_cradle",
+        "herbicide_clamp_left",
+        "herbicide_clamp_right",
+        "dice_camera_mount",
+        "dice_lift_carriage",
+        "dice_wrist_bar",
+        "dice_clamp_left",
+        "dice_clamp_right",
+    ):
         part = stowed_assembly.part_by_name(part_name)
         bb_before = part.shape.bounding_box()
         before_vals = (
@@ -471,6 +566,7 @@ def test_transform_shape_to_link_frame_is_non_mutating(stowed_assembly) -> None:
 
 
 def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
+    import math
     import build123d as b3d
     import yaml
     from cad import spec
@@ -497,7 +593,12 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
         "stl_sakura_fork_right_0_link",
         "stl_sakura_fork_right_1_link",
         "stl_sakura_fork_right_2_link",
-        "stl_dice_rotator_link",
+        "stl_dice_tower_link",
+        "stl_dice_camera_link",
+        "stl_dice_lift_link",
+        "stl_dice_wrist_link",
+        "stl_dice_clamp_left_link",
+        "stl_dice_clamp_right_link",
         "stl_wheel_omni",
         "step_stowed",
         "step_deployed",
@@ -507,6 +608,8 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
         "svg_deployed",
         "svg_herbicide_pickup",
         "svg_herbicide_windup",
+        "svg_dice_grasp",
+        "svg_dice_rotate_45deg",
     ]
     for key in required_keys:
         assert key in outputs
@@ -535,7 +638,14 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
     assert float(step_bb.max.Z) <= spec.STOWED_LIMIT_Z_MM
 
     # Verify SVG files are valid XML <svg> documents and stowed polylines stay inside viewports
-    for svg_key in ("svg_stowed", "svg_deployed", "svg_herbicide_pickup", "svg_herbicide_windup"):
+    for svg_key in (
+        "svg_stowed",
+        "svg_deployed",
+        "svg_herbicide_pickup",
+        "svg_herbicide_windup",
+        "svg_dice_grasp",
+        "svg_dice_rotate_45deg",
+    ):
         svg_root = ET.parse(outputs[svg_key]).getroot()
         assert svg_root.tag.endswith("svg")
 
@@ -556,25 +666,33 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
 
     joints_by_name = {j.attrib["name"]: j for j in xacro_root.findall("joint")}
     expected_prismatic_joints = {
-        "sakura_lift_left_joint",
-        "sakura_slide_left_joint",
-        "sakura_fork_left_0_joint",
-        "sakura_fork_left_1_joint",
-        "sakura_fork_left_2_joint",
-        "sakura_lift_right_joint",
-        "sakura_slide_right_joint",
-        "sakura_fork_right_0_joint",
-        "sakura_fork_right_1_joint",
-        "sakura_fork_right_2_joint",
+        "sakura_lift_left_joint": "0 0 -1",
+        "sakura_slide_left_joint": "0 1 0",
+        "sakura_fork_left_0_joint": "0 -1 0",
+        "sakura_fork_left_1_joint": "0 -1 0",
+        "sakura_fork_left_2_joint": "0 -1 0",
+        "sakura_lift_right_joint": "0 0 -1",
+        "sakura_slide_right_joint": "0 -1 0",
+        "sakura_fork_right_0_joint": "0 1 0",
+        "sakura_fork_right_1_joint": "0 1 0",
+        "sakura_fork_right_2_joint": "0 1 0",
+        "dice_lift_joint": "0 0 1",
+        "dice_clamp_left_joint": "0 1 0",
+        "dice_clamp_right_joint": "0 -1 0",
     }
-    for jname in expected_prismatic_joints:
+    for jname, expected_axis in expected_prismatic_joints.items():
         assert jname in joints_by_name, f"Missing joint in harurobo_cad.urdf.xacro: {jname}"
-        assert joints_by_name[jname].attrib.get("type") == "prismatic"
+        j_el = joints_by_name[jname]
+        assert j_el.attrib.get("type") == "prismatic"
+        axis_el = j_el.find("axis")
+        assert axis_el is not None and axis_el.attrib.get("xyz") == expected_axis
+        assert j_el.find("limit") is not None
 
     expected_revolute_joints = {
         "herbicide_swing_joint": "0 1 0",
         "herbicide_clamp_left_joint": "0 0 -1",
         "herbicide_clamp_right_joint": "0 0 1",
+        "dice_wrist_roll_joint": "1 0 0",
     }
     for jname, expected_axis in expected_revolute_joints.items():
         assert jname in joints_by_name, f"Missing revolute joint in harurobo_cad.urdf.xacro: {jname}"
@@ -585,6 +703,11 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
         assert j_el.find("limit") is not None
         assert j_el.find("dynamics") is not None
 
+    # Verify fixed rear camera mount link & joint
+    assert "dice_tower_to_camera" in joints_by_name
+    assert joints_by_name["dice_tower_to_camera"].attrib.get("type") == "fixed"
+    assert "name=\"dice_camera_link\"" in xacro_text
+
     props_root = ET.parse(outputs["inertial_xacro"]).getroot()
     xacro_ns_prop = ".//{http://www.ros.org/wiki/xacro}property"
     props_map = {el.attrib["name"]: el.attrib["value"] for el in props_root.findall(xacro_ns_prop)}
@@ -592,8 +715,24 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
     assert float(props_map["cad_herbicide_swing_lower"]) < 0.0 < float(props_map["cad_herbicide_swing_upper"])
     assert float(props_map["cad_herbicide_clamp_lower_rad"]) < 0.0 < float(props_map["cad_herbicide_clamp_open_rad"])
 
+    # Dice URDF limits: squeeze margin (inner width <= 142 mm), open width [195, 210] mm, roll >= +/-180 deg
+    dice_clamp_lower_m = float(props_map["cad_dice_clamp_lower"])
+    dice_clamp_upper_m = float(props_map["cad_dice_clamp_upper"])
+    assert dice_clamp_lower_m < 0.0 < dice_clamp_upper_m
+    min_squeeze_width_mm = spec.DICE_CLAMP_NOMINAL_CLOSED_WIDTH_MM + 2.0 * dice_clamp_lower_m * 1000.0
+    max_open_width_mm = spec.DICE_CLAMP_NOMINAL_CLOSED_WIDTH_MM + 2.0 * dice_clamp_upper_m * 1000.0
+    assert min_squeeze_width_mm <= 142.0, f"Dice clamp squeeze limit {min_squeeze_width_mm:.1f} mm > 142 mm"
+    assert 195.0 <= max_open_width_mm <= 210.0, f"Dice clamp open limit {max_open_width_mm:.1f} mm outside [195, 210] mm"
+    assert float(props_map["cad_dice_wrist_roll_lower"]) <= -math.pi
+    assert float(props_map["cad_dice_wrist_roll_upper"]) >= math.pi
+
     gazebo_by_ref = {g.attrib.get("reference"): g for g in xacro_root.findall("gazebo") if g.attrib.get("reference")}
-    for clamp_link in ("herbicide_clamp_left_link", "herbicide_clamp_right_link"):
+    for clamp_link in (
+        "herbicide_clamp_left_link",
+        "herbicide_clamp_right_link",
+        "dice_clamp_left_link",
+        "dice_clamp_right_link",
+    ):
         assert clamp_link in gazebo_by_ref, f"Missing <gazebo reference='{clamp_link}'> friction block"
         assert float(gazebo_by_ref[clamp_link].findtext("mu1") or 0) == pytest.approx(1.0)
         assert float(gazebo_by_ref[clamp_link].findtext("mu2") or 0) == pytest.approx(1.0)
