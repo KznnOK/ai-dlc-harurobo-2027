@@ -200,6 +200,7 @@ def export_inertial_params(
     swing_lower_rad = math.radians(spec.HERBICIDE_STOWED_ANGLE_DEG - spec.HERBICIDE_SWING_ELEV_MAX_DEG)
     swing_upper_rad = math.radians(spec.HERBICIDE_STOWED_ANGLE_DEG - spec.HERBICIDE_SWING_ELEV_MIN_DEG)
     clamp_hinge_pitch_rad = math.radians(spec.HERBICIDE_PICKUP_ANGLE_DEG)
+    clamp_lower_rad = math.radians(spec.HERBICIDE_CLAMP_LOWER_ANGLE_DEG)
     clamp_open_rad = math.radians(spec.HERBICIDE_CLAMP_OPEN_ANGLE_DEG)
 
     xacro_lines = [
@@ -224,6 +225,7 @@ def export_inertial_params(
         f'  <xacro:property name="cad_herbicide_clamp_hinge_y" value="{hinge_l_y * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_herbicide_clamp_hinge_z" value="{hinge_l_z * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_herbicide_clamp_hinge_pitch_rad" value="{clamp_hinge_pitch_rad:.6f}"/>',
+        f'  <xacro:property name="cad_herbicide_clamp_lower_rad" value="{clamp_lower_rad:.6f}"/>',
         f'  <xacro:property name="cad_herbicide_clamp_open_rad" value="{clamp_open_rad:.6f}"/>',
         f'  <xacro:property name="cad_sakura_z_stroke" value="{spec.SAKURA_Z_STROKE_MAX_MM * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_sakura_slide_stroke" value="{spec.SAKURA_SLIDE_STROKE_MAX_MM * MM_TO_M:.6f}"/>',

@@ -195,23 +195,25 @@ HERBICIDE_BOTTLE_HOLD_Z_LOCAL_MM: float = 179.5  # Reference point on bottle axi
 HERBICIDE_CRADLE_CLEARANCE_MM: float = 1.5  # Radial clearance from Ø67 mm bottle body
 HERBICIDE_CRADLE_WALL_THICKNESS_MM: float = 8.0
 HERBICIDE_CRADLE_HALF_WIDTH_Y_MM: float = 39.0
-HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM: float = 118.0  # Strictly >= 110 mm in pickup pose
+HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM: float = 112.0  # Strictly >= 110 mm in pickup pose
 HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM: float = 194.0  # Extends up to neck-hook U-groove top
 HERBICIDE_CRADLE_NECK_HOOK_Z_MIN_MM: float = 186.0  # Strictly above Ø67 mm body top (z = 170 mm)
 HERBICIDE_CRADLE_NECK_HOOK_Z_MAX_MM: float = 194.0  # 1 mm below Ø34 mm cap bottom (z = 195 mm)
 HERBICIDE_CRADLE_NECK_HOOK_BACK_X_MM: float = -22.0  # Extends 22 mm past bottle axis to hook Ø34 cap
-HERBICIDE_CRADLE_NECK_HOOK_OUTER_HALF_Y_MM: float = 28.0  # 13 mm tines outside 15 mm half-slot
-HERBICIDE_CRADLE_NECK_SLOT_HALF_Y_MM: float = 15.0  # 30 mm slot clears Ø28 mm neck, hooks Ø34 mm cap
+HERBICIDE_CRADLE_NECK_HOOK_OUTER_HALF_Y_MM: float = 28.0  # 13.5 mm tines outside 14.5 mm half-slot
+HERBICIDE_CRADLE_NECK_SLOT_HALF_Y_MM: float = 14.5  # 29 mm slot clears Ø28 mm neck by 0.5 mm/side, hooks Ø34 mm cap by 2.5 mm/side
 
-# Symmetric left/right clamp jaws (pivoted on cradle outer-wall clevis ears)
+# Symmetric left/right curved clamp jaws (pivoted on cradle outer-wall clevis ears)
+HERBICIDE_CLAMP_CLEARANCE_MM: float = 0.4  # Tight radial clearance at nominal closed 0 deg (0 mm^3 penetration)
 HERBICIDE_CLAMP_HINGE_X_REL_MM: float = 29.5  # Clears outer wall inner face (x = 35.0 mm) cleanly
 HERBICIDE_CLAMP_HINGE_Y_MM: float = 44.0
-HERBICIDE_CLAMP_Z_MIN_MM: float = 124.0  # Relative to bottle bottom (strictly >= 110 mm)
-HERBICIDE_CLAMP_Z_MAX_MM: float = 160.0
-HERBICIDE_CLAMP_JAW_THICKNESS_MM: float = 7.0
-HERBICIDE_CLAMP_JAW_TIP_X_REL_MM: float = -16.0  # Wraps 16 mm past bottle center when closed
+HERBICIDE_CLAMP_Z_MIN_MM: float = 118.0  # Lowered support band (lower clevis ear z = 112..117 >= 110 mm)
+HERBICIDE_CLAMP_Z_MAX_MM: float = 164.0  # Expanded 46 mm vertical grasp span
+HERBICIDE_CLAMP_JAW_THICKNESS_MM: float = 6.0
+HERBICIDE_CLAMP_JAW_TIP_X_REL_MM: float = -25.0  # Curved hook wraps to y=22.9 mm (10.6 mm/side wrap on Ø67 body)
+HERBICIDE_CLAMP_LOWER_ANGLE_DEG: float = -7.0  # Negative squeeze stroke in Gazebo for firm compression grasp
 HERBICIDE_CLAMP_CLOSED_ANGLE_DEG: float = 0.0
-HERBICIDE_CLAMP_OPEN_ANGLE_DEG: float = 45.0  # Pre-opened at windup, max |y| <= 85 mm
+HERBICIDE_CLAMP_OPEN_ANGLE_DEG: float = 55.0  # Pre-opened at windup: >9 mm exit clearance, max |y| <= 85 mm
 
 # =============================================================================
 # Mechanism 2 (+/-Y Left & Right): Dual 3-Bottle Neck-Hook Sakura Hands

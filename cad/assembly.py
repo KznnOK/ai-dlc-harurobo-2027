@@ -693,16 +693,21 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
     cradle_world = _arm_local_to_world(cradle_arm, pose.herbicide_angle_deg)
     servo_world = _arm_local_to_world(servo_arm, pose.herbicide_angle_deg)
 
-    # 3. Symmetric left/right clamp jaws (3D-printed resin)
-    clamp_z_min = spec.HERBICIDE_CLAMP_Z_MIN_MM  # 124.0 mm
-    clamp_z_max = spec.HERBICIDE_CLAMP_Z_MAX_MM  # 160.0 mm
-    clamp_h = clamp_z_max - clamp_z_min  # 36.0 mm
+    # 3. Symmetric left/right curved clamp jaws (3D-printed resin + high-friction rubber pad in URDF)
+    clamp_z_min = spec.HERBICIDE_CLAMP_Z_MIN_MM  # 118.0 mm
+    clamp_z_max = spec.HERBICIDE_CLAMP_Z_MAX_MM  # 164.0 mm
+    clamp_h = clamp_z_max - clamp_z_min  # 46.0 mm
     clamp_z_mid = 0.5 * (clamp_z_min + clamp_z_max)
-    jaw_t = spec.HERBICIDE_CLAMP_JAW_THICKNESS_MM  # 7.0 mm
-    jaw_tip_x = spec.HERBICIDE_CLAMP_JAW_TIP_X_REL_MM  # -16.0 mm
+    jaw_t = spec.HERBICIDE_CLAMP_JAW_THICKNESS_MM  # 6.0 mm
+    jaw_tip_x = spec.HERBICIDE_CLAMP_JAW_TIP_X_REL_MM  # -25.0 mm
+    r_clamp_in = r_body + spec.HERBICIDE_CLAMP_CLEARANCE_MM  # 33.9 mm (0.4 mm nominal clearance)
+    r_clamp_out = r_clamp_in + jaw_t  # 39.9 mm
 
-    # Clearance cylinder representing bottle body + radial clearance (guarantees 0 mm^3 penetration)
-    bottle_clear_cyl = b3d.Cylinder(radius=r_clear, height=clamp_h + 10.0).move(
+    # Tight clearance cylinder around Ø67 mm bottle body (guarantees 0 mm^3 penetration at nominal 0 deg)
+    bottle_clear_cyl = b3d.Cylinder(radius=r_clamp_in, height=clamp_h + 10.0).move(
+        b3d.Location((0.0, 0.0, clamp_z_mid))
+    )
+    jaw_outer_cyl = b3d.Cylinder(radius=r_clamp_out, height=clamp_h).move(
         b3d.Location((0.0, 0.0, clamp_z_mid))
     )
 
@@ -713,17 +718,24 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
         hinge_cyl = b3d.Cylinder(radius=4.0, height=clamp_h).move(
             b3d.Location((hinge_x, sign * hinge_y, clamp_z_mid))
         )
-        # Straight jaw finger extending from hinge rearward past bottle center (x <= hinge_x)
-        jy0, jy1 = _y_bounds(sign, r_clear, r_clear + jaw_t)
-        finger = _box_from_bounds(jaw_tip_x, hinge_x, jy0, jy1, clamp_z_min, clamp_z_max)
-        # Bridge connecting hinge barrel to finger (strictly x <= 33.5 < outer_wall 35.0)
-        by0, by1 = _y_bounds(sign, r_clear, hinge_y + 1.0)
-        bridge = _box_from_bounds(hinge_x - 5.0, hinge_x + 2.0, by0, by1, clamp_z_min, clamp_z_max)
-        # Slight inward retention tip at rearward end (trimmed by bottle_clear_cyl)
-        ty0, ty1 = _y_bounds(sign, r_clear - 4.0, r_clear + jaw_t)
-        tip = _box_from_bounds(jaw_tip_x, jaw_tip_x + 10.0, ty0, ty1, clamp_z_min, clamp_z_max)
+        # Curved arc shell hugging bottle body from x = jaw_tip_x (-25 mm) to x = +20 mm
+        # All points lie strictly behind hinge_x (29.5 mm) so opening sweeps cleanly outward (+Y / -Y).
+        # Built with `.cut()` rather than `.intersect()` so build123d always returns a single Solid.
+        cut_x_neg = _box_from_bounds(-50.0, jaw_tip_x, -50.0, 50.0, clamp_z_min - 5.0, clamp_z_max + 5.0)
+        cut_x_pos = _box_from_bounds(20.0, 50.0, -50.0, 50.0, clamp_z_min - 5.0, clamp_z_max + 5.0)
+        oy0, oy1 = _y_bounds(-sign, 0.0, 50.0)
+        cut_other_y = _box_from_bounds(-50.0, 50.0, oy0, oy1, clamp_z_min - 5.0, clamp_z_max + 5.0)
+        curved_arc = (
+            jaw_outer_cyl.cut(bottle_clear_cyl)
+            .cut(cut_x_neg)
+            .cut(cut_x_pos)
+            .cut(cut_other_y)
+        )
+        # Bridge connecting curved arc (x in [14, 20]) to hinge barrel (strictly x <= 31.5 < outer_wall 35.0)
+        by0, by1 = _y_bounds(sign, r_body, hinge_y + 1.0)
+        bridge = _box_from_bounds(14.0, hinge_x + 2.0, by0, by1, clamp_z_min, clamp_z_max)
 
-        jaw_closed_bottle = _fuse_all([hinge_cyl, bridge, finger, tip]).cut(bottle_clear_cyl)
+        jaw_closed_bottle = _fuse_all([hinge_cyl, bridge, curved_arc]).cut(bottle_clear_cyl)
 
         # Open jaw outward around its hinge axis (Z in bottle frame):
         # Left (+Y) rotates by -open_deg so -X tip swings toward +Y; Right (-Y) rotates by +open_deg.
