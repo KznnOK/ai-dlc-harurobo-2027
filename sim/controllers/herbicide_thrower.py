@@ -103,10 +103,10 @@ class HerbicideThrowParams:
     swing_damping: float = 0.05
     swing_friction: float = 0.02
 
-    # Swing joint PID gains (JointPositionController torque PID)
-    swing_p_gain: float = 120.0
+    # Swing joint PID gains (JointPositionController torque PID; crisp tracking & braking within 25 N*m)
+    swing_p_gain: float = 260.0
     swing_i_gain: float = 0.0
-    swing_d_gain: float = 4.0
+    swing_d_gain: float = 5.0
 
     # Clamp jaw PID gains (low-inertia link I ~ 5e-5 kg*m^2 -> critical damping at p=2.0, d=0.02)
     clamp_effort_nm: float = 5.0
@@ -117,24 +117,24 @@ class HerbicideThrowParams:
     # Key elevation angles (deg: +X = 0, +Z = +90, -X = +180)
     pickup_angle_deg: float = cad_spec.HERBICIDE_PICKUP_ANGLE_DEG  # -58.0
     windup_angle_deg: float = cad_spec.HERBICIDE_WINDUP_ANGLE_DEG  # +185.0
-    release_angle_deg: float = cad_spec.HERBICIDE_RELEASE_ANGLE_DEG  # +120.0
+    release_angle_deg: float = 112.0  # Lowered from 120 deg to bring launch angle into 35-45 deg band
     # Negative squeeze command (within HERBICIDE_CLAMP_LOWER_ANGLE_DEG = -7.0 deg) for firm
     # compression grasp without oscillation on the low-inertia clamp jaw links.
     clamp_closed_deg: float = -4.0
     clamp_open_deg: float = cad_spec.HERBICIDE_CLAMP_OPEN_ANGLE_DEG  # 55.0
 
-    # Motion timing & speed profiles
-    settle_sec: float = 0.85
+    # Motion timing & speed profiles (trimmed non-throw dwell to keep CI trial sim_time ~5.2s)
+    settle_sec: float = 0.50
     approach_offset_x_m: float = 0.060  # Robot starts +60 mm ahead of pickup pose, backs into bottle neck
-    approach_speed_mps: float = 0.085
-    approach_settle_sec: float = 0.25
-    clamp_close_sec: float = 0.40
-    windup_omega_radps: float = 1.8  # Gentle carry to avoid swinging bottle out
-    windup_hold_sec: float = 0.35
+    approach_speed_mps: float = 0.110
+    approach_settle_sec: float = 0.15
+    clamp_close_sec: float = 0.25
+    windup_omega_radps: float = 2.6  # Smooth carry (~0.18g) while trimming windup sim_time
+    windup_hold_sec: float = 0.20
     preopen_hold_sec: float = 0.0  # Do not open while static at +185 deg (cantilevered CoM tips out)
-    throw_clamp_open_delay_sec: float = 0.04  # Hold clamp through initial alpha spike, then open to 55 deg before release
-    throw_omega_radps: float = 8.5  # Target forward swing angular speed
-    post_release_observe_sec: float = 1.80
+    throw_clamp_open_delay_sec: float = 0.035  # Hold clamp through initial alpha spike, then open to 55 deg before release
+    throw_omega_radps: float = 10.5  # Target forward swing angular speed for 2.8-3.4 m/s release
+    post_release_observe_sec: float = 1.25
 
     # Field obstacle (Common Zone rails) and weed target layout (robot at x = 0 after approach)
     common_zone_near_rail_x_m: float = 0.550  # Near wood rail x in [0.550, 0.588]
