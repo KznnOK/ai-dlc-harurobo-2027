@@ -108,11 +108,11 @@ class HerbicideThrowParams:
     swing_i_gain: float = 0.0
     swing_d_gain: float = 4.0
 
-    # Clamp jaw PID gains
+    # Clamp jaw PID gains (low-inertia link I ~ 5e-5 kg*m^2 -> critical damping at p=2.0, d=0.02)
     clamp_effort_nm: float = 5.0
-    clamp_p_gain: float = 15.0
+    clamp_p_gain: float = 2.0
     clamp_i_gain: float = 0.0
-    clamp_d_gain: float = 0.4
+    clamp_d_gain: float = 0.02
 
     # Key elevation angles (deg: +X = 0, +Z = +90, -X = +180)
     pickup_angle_deg: float = cad_spec.HERBICIDE_PICKUP_ANGLE_DEG  # -58.0
