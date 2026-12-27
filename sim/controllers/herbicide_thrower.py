@@ -131,7 +131,8 @@ class HerbicideThrowParams:
     clamp_close_sec: float = 0.40
     windup_omega_radps: float = 1.8  # Gentle carry to avoid swinging bottle out
     windup_hold_sec: float = 0.35
-    preopen_hold_sec: float = 0.04  # Short head-start so jaws reach 55 deg before release without gravity tip-out
+    preopen_hold_sec: float = 0.0  # Do not open while static at +185 deg (cantilevered CoM tips out)
+    throw_clamp_open_delay_sec: float = 0.04  # Hold clamp through initial alpha spike, then open to 55 deg before release
     throw_omega_radps: float = 8.5  # Target forward swing angular speed
     post_release_observe_sec: float = 1.80
 
@@ -1426,7 +1427,8 @@ def _compute_command_profile(
     if sim_t < t7:
         frac = (sim_t - t6) / max(1e-4, throw_dur)
         q_cmd = q_windup + (q_release - q_windup) * min(1.0, max(0.0, frac))
-        return (q_cmd, c_open, 0.0, False)
+        c_cmd = c_closed if (sim_t - t6) < params.throw_clamp_open_delay_sec else c_open
+        return (q_cmd, c_cmd, 0.0, False)
     # Sharp brake hold at release angle while observing flight and impact
     return (q_release, c_open, 0.0, sim_t >= t_end)
 
