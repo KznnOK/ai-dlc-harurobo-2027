@@ -117,7 +117,7 @@ class HerbicideThrowParams:
     # Key elevation angles (deg: +X = 0, +Z = +90, -X = +180)
     pickup_angle_deg: float = cad_spec.HERBICIDE_PICKUP_ANGLE_DEG  # -58.0
     windup_angle_deg: float = cad_spec.HERBICIDE_WINDUP_ANGLE_DEG  # +185.0
-    release_angle_deg: float = 112.0  # Lowered from 120 deg to bring launch angle into 35-45 deg band
+    release_angle_deg: float = 114.0  # Targets 32-40 deg upward launch for direct hit on 1.2 m weed bottle
     # Negative squeeze command (within HERBICIDE_CLAMP_LOWER_ANGLE_DEG = -7.0 deg) for firm
     # compression grasp without oscillation on the low-inertia clamp jaw links.
     clamp_closed_deg: float = -4.0
@@ -132,8 +132,8 @@ class HerbicideThrowParams:
     windup_omega_radps: float = 2.6  # Smooth carry (~0.18g) while trimming windup sim_time
     windup_hold_sec: float = 0.20
     preopen_hold_sec: float = 0.0  # Do not open while static at +185 deg (cantilevered CoM tips out)
-    throw_clamp_open_delay_sec: float = 0.035  # Hold clamp through initial alpha spike, then open to 55 deg before release
-    throw_omega_radps: float = 10.5  # Target forward swing angular speed for 2.8-3.4 m/s release
+    throw_clamp_open_delay_sec: float = 0.010  # Open 10 ms into swing so jaws hit full 55 deg before 114 deg brake
+    throw_omega_radps: float = 9.2  # Target forward swing angular speed (~2.8-3.1 m/s release)
     post_release_observe_sec: float = 1.25
 
     # Field obstacle (Common Zone rails) and weed target layout (robot at x = 0 after approach)
