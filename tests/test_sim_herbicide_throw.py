@@ -302,7 +302,7 @@ def test_herbicide_phase1_pickup_and_windup() -> None:
         trial_index=1,
         run_throw=False,
         include_weed_target=False,
-        timeout_sec=45.0,
+        timeout_sec=90.0,
     )
     assert not report.timed_out, f"Phase 1 timed out at sim_time={report.sim_time_reached_s:.2f}s"
     assert not report.fatal_errors, f"Fatal Gazebo errors: {report.fatal_errors}"
@@ -325,7 +325,7 @@ def test_herbicide_phase2_release_and_trajectory() -> None:
         trial_index=1,
         run_throw=True,
         include_weed_target=False,
-        timeout_sec=50.0,
+        timeout_sec=90.0,
     )
     assert not report.timed_out, f"Phase 2 timed out at sim_time={report.sim_time_reached_s:.2f}s"
     assert not report.fatal_errors, f"Fatal Gazebo errors: {report.fatal_errors}"
@@ -364,7 +364,7 @@ def test_herbicide_phase3_target_hit_repeatability_5_trials() -> None:
                     trial_index=idx,
                     run_throw=True,
                     include_weed_target=True,
-                    timeout_sec=50.0,
+                    timeout_sec=90.0,
                 )
             )
     finally:

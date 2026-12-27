@@ -131,7 +131,7 @@ class HerbicideThrowParams:
     clamp_close_sec: float = 0.40
     windup_omega_radps: float = 1.8  # Gentle carry to avoid swinging bottle out
     windup_hold_sec: float = 0.35
-    preopen_hold_sec: float = 0.35
+    preopen_hold_sec: float = 0.04  # Short head-start so jaws reach 55 deg before release without gravity tip-out
     throw_omega_radps: float = 8.5  # Target forward swing angular speed
     post_release_observe_sec: float = 1.80
 
