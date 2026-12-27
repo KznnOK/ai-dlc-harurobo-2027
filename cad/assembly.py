@@ -720,9 +720,17 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
         )
         # Curved arc shell hugging bottle body from x = jaw_tip_x (-25 mm) to x = +20 mm
         # All points lie strictly behind hinge_x (29.5 mm) so opening sweeps cleanly outward (+Y / -Y).
-        ay0, ay1 = _y_bounds(sign, 0.0, r_clamp_out + 2.0)
-        arc_clip = _box_from_bounds(jaw_tip_x, 20.0, ay0, ay1, clamp_z_min, clamp_z_max)
-        curved_arc = jaw_outer_cyl.cut(bottle_clear_cyl).intersect(arc_clip)
+        # Built with `.cut()` rather than `.intersect()` so build123d always returns a single Solid.
+        cut_x_neg = _box_from_bounds(-50.0, jaw_tip_x, -50.0, 50.0, clamp_z_min - 5.0, clamp_z_max + 5.0)
+        cut_x_pos = _box_from_bounds(20.0, 50.0, -50.0, 50.0, clamp_z_min - 5.0, clamp_z_max + 5.0)
+        oy0, oy1 = _y_bounds(-sign, 0.0, 50.0)
+        cut_other_y = _box_from_bounds(-50.0, 50.0, oy0, oy1, clamp_z_min - 5.0, clamp_z_max + 5.0)
+        curved_arc = (
+            jaw_outer_cyl.cut(bottle_clear_cyl)
+            .cut(cut_x_neg)
+            .cut(cut_x_pos)
+            .cut(cut_other_y)
+        )
         # Bridge connecting curved arc (x in [14, 20]) to hinge barrel (strictly x <= 31.5 < outer_wall 35.0)
         by0, by1 = _y_bounds(sign, r_body, hinge_y + 1.0)
         bridge = _box_from_bounds(14.0, hinge_x + 2.0, by0, by1, clamp_z_min, clamp_z_max)
