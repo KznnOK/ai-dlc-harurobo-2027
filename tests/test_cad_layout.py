@@ -96,6 +96,21 @@ def test_stowed_bounding_box_and_two_tier_spatial_budget(stowed_assembly) -> Non
                 f"(zmin={mbb.min.Z:.2f})"
             )
 
+    # Every individual solid (including herbicide arm/cradle/clamps) must lie inside the 700 mm box
+    half_stowed_xy = spec.STOWED_LIMIT_XY_MM / 2.0
+    for part in stowed_assembly.parts:
+        for solid in part.shape.solids():
+            sbb = solid.bounding_box()
+            assert float(sbb.min.X) >= -half_stowed_xy and float(sbb.max.X) <= half_stowed_xy, (
+                f"stowed solid in {part.name} exceeds 700 mm X envelope: [{sbb.min.X:.1f}, {sbb.max.X:.1f}]"
+            )
+            assert float(sbb.min.Y) >= -half_stowed_xy and float(sbb.max.Y) <= half_stowed_xy, (
+                f"stowed solid in {part.name} exceeds 700 mm Y envelope: [{sbb.min.Y:.1f}, {sbb.max.Y:.1f}]"
+            )
+            assert float(sbb.min.Z) >= -0.1 and float(sbb.max.Z) <= spec.STOWED_LIMIT_Z_MM, (
+                f"stowed solid in {part.name} exceeds 700 mm Z envelope: [{sbb.min.Z:.1f}, {sbb.max.Z:.1f}]"
+            )
+
 
 @pytest.mark.parametrize("pose_name", ALL_POSE_NAMES)
 def test_deployed_poses_within_1000mm_and_above_floor(all_assemblies, pose_name: str) -> None:
@@ -307,12 +322,13 @@ def test_herbicide_mechanism_envelope_and_lower_tier_clearance(all_assemblies, p
 
 
 def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> None:
-    """Verify 0 mm^3 bottle penetration, closed-clamp grasp at pickup, and L-cradle support at windup."""
+    """Verify 0 mm^3 bottle penetration, closed-clamp grasp, neck-hook centrifugal retention, and clean open-clamp exit."""
     import math
     from cad import spec
     from cad.assembly import (
         build_herbicide_bottle_solid,
         build_robot_assembly,
+        compute_herbicide_neck_hook_cap_overlap_mm2,
         compute_shape_intersection_volume_mm3,
     )
 
@@ -329,6 +345,11 @@ def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> 
             f"pickup: {part.name} penetrates 3-tier herbicide bottle by {vol:.3f} mm^3"
         )
 
+    # Explicit pickup clearance check: twin arm root clears drive motor inside support tower
+    arm_pickup = pickup_asm.part_by_name("herbicide_swing_arm").shape
+    motor_pickup = pickup_asm.part_by_name("herbicide_swing_motor").shape
+    assert compute_shape_intersection_volume_mm3(arm_pickup, motor_pickup) < spec.INTERFERENCE_TOLERANCE_MM3
+
     # Geometric grasp verification at pickup: closed jaws wrap past bottle center X with
     # inward-curved tips (< Ø67 mm throat gap, zero penetration) to retain the bottle mechanically.
     clamp_l = pickup_asm.part_by_name("herbicide_clamp_left").shape.bounding_box()
@@ -342,7 +363,17 @@ def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> 
     assert float(clamp_l.min.X) < bottle_cx - 5.0, "Closed left clamp jaw must wrap past bottle center X"
     assert float(clamp_r.min.X) < bottle_cx - 5.0, "Closed right clamp jaw must wrap past bottle center X"
 
-    # Pre-open verification: opening clamp at pickup clears bottle body laterally by > 20 mm total
+    # Centrifugal retention check: 30 mm neck-hook U-groove overlaps Ø34 mm cap projection (> 20 mm^2)
+    pickup_cradle = pickup_asm.part_by_name("herbicide_cradle").shape
+    pickup_cap_overlap = compute_herbicide_neck_hook_cap_overlap_mm2(
+        pickup_cradle, spec.HERBICIDE_PICKUP_ANGLE_DEG
+    )
+    assert pickup_cap_overlap > 20.0, (
+        f"Neck-hook U-groove must hook Ø34 mm cap against centrifugal pull-out "
+        f"(overlap={pickup_cap_overlap:.2f} mm^2)"
+    )
+
+    # Pre-open verification: opening clamp at pickup clears bottle body laterally
     pickup_open_asm = build_robot_assembly(
         spec.RobotPoseConfig(
             name="herbicide_pickup_open",
@@ -363,25 +394,78 @@ def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> 
             f"windup: {part.name} penetrates 3-tier herbicide bottle by {vol:.3f} mm^3"
         )
 
-    # Geometric L-cradle gravity support at windup: both outer & shoulder walls oppose gravity (0, -1)
+    windup_cradle = windup_asm.part_by_name("herbicide_cradle").shape
+    windup_cap_overlap = compute_herbicide_neck_hook_cap_overlap_mm2(
+        windup_cradle, spec.HERBICIDE_WINDUP_ANGLE_DEG
+    )
+    assert windup_cap_overlap > 20.0, (
+        f"windup: neck-hook cap overlap too small ({windup_cap_overlap:.2f} mm^2)"
+    )
+
+    # Geometric L-cradle gravity support at windup: both push wall & neck-hook oppose gravity (0, -1)
     delta_windup = math.radians(spec.HERBICIDE_WINDUP_ANGLE_DEG - spec.HERBICIDE_PICKUP_ANGLE_DEG)
-    outer_wall_outward_z = math.sin(delta_windup)  # Pickup (+1, 0) rotated by +delta_windup
-    shoulder_wall_outward_z = math.cos(delta_windup)  # Pickup (0, +1) rotated by +delta_windup
-    # Gravity is (0, -1), so outward wall normal having negative Z means gravity presses bottle into wall
-    assert outer_wall_outward_z < -0.2, f"Windup outer wall must support gravity (nz={outer_wall_outward_z:.3f})"
-    assert shoulder_wall_outward_z < -0.2, f"Windup shoulder wall must support gravity (nz={shoulder_wall_outward_z:.3f})"
+    outer_wall_outward_z = math.sin(delta_windup)
+    neck_hook_outward_z = math.cos(delta_windup)
+    assert outer_wall_outward_z < -0.2, f"Windup push wall must support gravity (nz={outer_wall_outward_z:.3f})"
+    assert neck_hook_outward_z < -0.2, f"Windup neck-hook must support gravity (nz={neck_hook_outward_z:.3f})"
+
+    # 3. Release pose (clamp pre-opened): tangent-forward slide-out has zero collision with jaws/cradle/arm
+    release_asm = all_assemblies["herbicide_release"]
+    release_arm_parts = [
+        p
+        for p in release_asm.parts_by_group("herbicide")
+        if p.urdf_link != "herbicide_mount_link"
+    ]
+    for exit_mm in (0.0, 15.0, 30.0, 60.0, 100.0):
+        exiting_bottle = build_herbicide_bottle_solid(
+            spec.HERBICIDE_RELEASE_ANGLE_DEG, tangent_release_mm=exit_mm
+        )
+        for part in release_arm_parts:
+            vol = compute_shape_intersection_volume_mm3(part.shape, exiting_bottle)
+            assert vol < spec.INTERFERENCE_TOLERANCE_MM3, (
+                f"release exit={exit_mm} mm: bottle hits {part.name} by {vol:.3f} mm^3"
+            )
 
     # Geometric open-side release check at release pose: forward tangent lies in open quadrant
     delta_rel = math.radians(spec.HERBICIDE_RELEASE_ANGLE_DEG - spec.HERBICIDE_PICKUP_ANGLE_DEG)
     rel_rad = math.radians(spec.HERBICIDE_RELEASE_ANGLE_DEG)
     fwd_x, fwd_z = math.sin(rel_rad), -math.cos(rel_rad)  # Forward sweep tangent (~+30 deg)
-    # Open directions are -outer_wall_outward and -shoulder_wall_outward
     open1_dot = (-math.cos(delta_rel)) * fwd_x + (-math.sin(delta_rel)) * fwd_z
     open2_dot = (math.sin(delta_rel)) * fwd_x + (-math.cos(delta_rel)) * fwd_z
-    assert open1_dot > 0.0 and open2_dot > 0.0, "Release tangent must exit cleanly through L-cradle open side"
+    assert open1_dot > 0.0 and open2_dot > 0.0, "Release tangent must exit cleanly through open side"
+
+
+def test_transform_shape_to_link_frame_is_non_mutating(stowed_assembly) -> None:
+    """transform_shape_to_link_frame must not mutate caller-owned PartItem shapes in-place."""
+    from cad.assembly import transform_shape_to_link_frame
+
+    for part_name in ("herbicide_swing_arm", "herbicide_cradle", "herbicide_clamp_left", "herbicide_clamp_right"):
+        part = stowed_assembly.part_by_name(part_name)
+        bb_before = part.shape.bounding_box()
+        before_vals = (
+            float(bb_before.min.X),
+            float(bb_before.max.X),
+            float(bb_before.min.Y),
+            float(bb_before.max.Y),
+            float(bb_before.min.Z),
+            float(bb_before.max.Z),
+        )
+        _ = transform_shape_to_link_frame(part.shape, part.urdf_link, stowed_assembly.pose)
+        bb_after = part.shape.bounding_box()
+        after_vals = (
+            float(bb_after.min.X),
+            float(bb_after.max.X),
+            float(bb_after.min.Y),
+            float(bb_after.max.Y),
+            float(bb_after.min.Z),
+            float(bb_after.max.Z),
+        )
+        for b, a in zip(before_vals, after_vals):
+            assert abs(b - a) < 1e-6, f"{part_name} was mutated in-place by transform_shape_to_link_frame"
 
 
 def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
+    import build123d as b3d
     import yaml
     from cad import spec
     from cad.export import export_all
@@ -415,23 +499,49 @@ def test_cad_export_pipeline_and_xacro_integration(tmp_path: Path) -> None:
         "inertial_xacro",
         "svg_stowed",
         "svg_deployed",
+        "svg_herbicide_pickup",
+        "svg_herbicide_windup",
     ]
     for key in required_keys:
         assert key in outputs
         assert outputs[key].is_file()
         assert outputs[key].stat().st_size > 0, f"Empty artifact: {key}"
 
-    # Verify YAML summary and link inertia metadata
+    # Verify YAML summary, stowed bounding box (regression against export mutation), and link inertia
     yaml_data = yaml.safe_load(outputs["inertial_yaml"].read_text(encoding="utf-8"))
     assert spec.TARGET_ROBOT_MASS_MIN_KG <= yaml_data["summary"]["mass_kg"] <= spec.TARGET_ROBOT_MASS_MAX_KG
     assert yaml_data["summary"]["positive_definite"] is True
+    summary_bb = yaml_data["summary"]["bounding_box_mm"]
+    assert summary_bb["size_x"] <= spec.UPPER_TIER_LIMIT_X_MM
+    assert summary_bb["size_y"] <= spec.UPPER_TIER_LIMIT_Y_MM
+    assert summary_bb["size_z"] <= spec.UPPER_TIER_Z_MAX_MM
     for link_name, link_info in yaml_data["links"].items():
         assert link_info["positive_definite"] is True, f"YAML link {link_name} not positive definite"
 
-    # Verify SVG files are valid XML <svg> documents
-    for svg_key in ("svg_stowed", "svg_deployed"):
+    # Re-import exported stowed STEP and verify every solid stays inside the 700 mm envelope
+    step_stowed = b3d.import_step(str(outputs["step_stowed"]))
+    step_bb = step_stowed.bounding_box()
+    assert float(step_bb.min.X) >= -spec.STOWED_LIMIT_XY_MM / 2.0
+    assert float(step_bb.max.X) <= spec.STOWED_LIMIT_XY_MM / 2.0
+    assert float(step_bb.min.Y) >= -spec.STOWED_LIMIT_XY_MM / 2.0
+    assert float(step_bb.max.Y) <= spec.STOWED_LIMIT_XY_MM / 2.0
+    assert float(step_bb.min.Z) >= -0.1
+    assert float(step_bb.max.Z) <= spec.STOWED_LIMIT_Z_MM
+
+    # Verify SVG files are valid XML <svg> documents and stowed polylines stay inside viewports
+    for svg_key in ("svg_stowed", "svg_deployed", "svg_herbicide_pickup", "svg_herbicide_windup"):
         svg_root = ET.parse(outputs[svg_key]).getroot()
         assert svg_root.tag.endswith("svg")
+
+    stowed_svg_root = ET.parse(outputs["svg_stowed"]).getroot()
+    polylines = stowed_svg_root.findall(".//{http://www.w3.org/2000/svg}polyline")
+    assert polylines, "Expected projected edge polylines in orthographic_stowed.svg"
+    # Viewport boxes in orthographic_stowed.svg span y in [90.0, 430.0] (floor line at y ~ 414.5)
+    for pl in polylines:
+        for pair in pl.attrib["points"].split():
+            sx, sy = (float(v) for v in pair.split(","))
+            assert 50.0 <= sx <= 1210.0, f"Stowed SVG polyline x={sx} outside panels"
+            assert 90.0 <= sy <= 416.0, f"Stowed SVG polyline y={sy} protrudes below floor / viewport"
 
     # Verify harurobo_cad.urdf.xacro parses cleanly and matches exported Xacro properties & joints
     assert CAD_XACRO_PATH.is_file()

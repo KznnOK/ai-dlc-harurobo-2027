@@ -24,6 +24,7 @@
 - **[2026-12-22] ROS 2 `setup.bash` に `set -u` を併用しない**: `/opt/ros/humble/setup.bash` や `install/setup.bash` は未定義変数（`AMENT_TRACE_SETUP_FILES` 等）を参照するため、CI スクリプト内で `source` する場合は `set -eo pipefail`（`-u` なし）を使う。
 - **[2026-12-22] GHCR のイメージ名は小文字必須**: GitHub リポジトリ名に大文字（例：`KznnOK/...`）が含まれる場合、GHCR では小文字化（`${GITHUB_REPOSITORY,,}` または `docker/metadata-action`）が必要。
 - **[2026-12-22] Docker Hub の ROS ベースイメージ名**: `humble-ros-base` / `humble-ros-core` は Docker Official Image の **`ros:humble-ros-base`** にあり、`osrf/ros:humble-ros-base` は存在しない（`osrf/ros` は `desktop` / `desktop-full` / `simulation` 等のみ）。
+- **[2026-12-27] `build123d` の `.move()` は in-place 破壊的変更**: `RobotAssembly` に保持した `PartItem.shape` へ `.move()` を呼ぶと元ソリッドの座標が書き換わり、後続の STEP / 慣性 / SVG 出力がワープする。非破壊変換には必ず `.moved()` を使い、STEP ラベル付与時も `copy.copy()` を使う（関連: `cad/assembly.py`, `cad/export.py`）。
 
 ## 4. 実機・ハードウェア固有の制約
 - （例：センサノイズ、アクチュエータ上限、実機とシミュレーションの差分など）

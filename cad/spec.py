@@ -188,17 +188,20 @@ HERBICIDE_ARM_BAR_Y_INNER_MM: float = 23.0  # 46 mm inner gap clears Ø34 mm cap
 HERBICIDE_ARM_BAR_Y_OUTER_MM: float = 35.0  # 12 mm bar width
 HERBICIDE_ARM_BAR_HEIGHT_MM: float = 16.0
 
-# L-cradle pocket (defined in pickup-upright bottle frame; open on -X/+Z->-Z release side)
+# L-cradle pocket (defined in pickup-upright bottle frame; open on -X tangent-forward release side)
+# Combines rear acceleration push wall (+X body side) + 30 mm neck-hook U-groove (z = 186..194 mm)
+# that clears Ø28 mm neck by 1 mm/side and hooks Ø34 mm cap by 2 mm/side against centrifugal pull-out.
 HERBICIDE_BOTTLE_HOLD_Z_LOCAL_MM: float = 179.5  # Reference point on bottle axis at radius R
 HERBICIDE_CRADLE_CLEARANCE_MM: float = 1.5  # Radial clearance from Ø67 mm bottle body
 HERBICIDE_CRADLE_WALL_THICKNESS_MM: float = 8.0
 HERBICIDE_CRADLE_HALF_WIDTH_Y_MM: float = 39.0
 HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM: float = 118.0  # Strictly >= 110 mm in pickup pose
-HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM: float = 180.0
-HERBICIDE_CRADLE_SHOULDER_Z_MIN_MM: float = 172.0  # 2 mm above Ø67 mm body top (z = 170 mm)
-HERBICIDE_CRADLE_SHOULDER_Z_MAX_MM: float = 180.0
-HERBICIDE_CRADLE_SHOULDER_BACK_X_MM: float = -26.0  # Relative to bottle axis
-HERBICIDE_CRADLE_CAP_SLOT_HALF_Y_MM: float = 20.0  # 40 mm slot clears Ø34 mm cap & Ø28 mm neck
+HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM: float = 194.0  # Extends up to neck-hook U-groove top
+HERBICIDE_CRADLE_NECK_HOOK_Z_MIN_MM: float = 186.0  # Strictly above Ø67 mm body top (z = 170 mm)
+HERBICIDE_CRADLE_NECK_HOOK_Z_MAX_MM: float = 194.0  # 1 mm below Ø34 mm cap bottom (z = 195 mm)
+HERBICIDE_CRADLE_NECK_HOOK_BACK_X_MM: float = -22.0  # Extends 22 mm past bottle axis to hook Ø34 cap
+HERBICIDE_CRADLE_NECK_HOOK_OUTER_HALF_Y_MM: float = 28.0  # 13 mm tines outside 15 mm half-slot
+HERBICIDE_CRADLE_NECK_SLOT_HALF_Y_MM: float = 15.0  # 30 mm slot clears Ø28 mm neck, hooks Ø34 mm cap
 
 # Symmetric left/right clamp jaws (pivoted on cradle outer-wall clevis ears)
 HERBICIDE_CLAMP_HINGE_X_REL_MM: float = 29.5  # Clears outer wall inner face (x = 35.0 mm) cleanly
