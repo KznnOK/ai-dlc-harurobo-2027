@@ -65,13 +65,15 @@ HAS_CAD_BUILD = (DEFAULT_CAD_BUILD_DIR / "inertial_params.xacro").is_file()
 # Lightweight Unit Tests (Always run in Antigravity & CI)
 # =============================================================================
 def test_elevation_joint_angle_roundtrip_and_direction() -> None:
-    assert elevation_deg_to_joint_rad(135.0) == pytest.approx(0.0, abs=1e-9)
+    from cad import spec as cad_spec
+
+    assert elevation_deg_to_joint_rad(cad_spec.HERBICIDE_STOWED_ANGLE_DEG) == pytest.approx(0.0, abs=1e-9)
     # Windup (+185 deg) is negative joint angle; release (+120 deg) and pickup (-58 deg) are positive
     assert elevation_deg_to_joint_rad(185.0) < 0.0
     assert elevation_deg_to_joint_rad(120.0) > 0.0
     assert elevation_deg_to_joint_rad(-58.0) > elevation_deg_to_joint_rad(120.0)
 
-    for deg in (-58.0, 0.0, 90.0, 120.0, 135.0, 185.0):
+    for deg in (-58.0, 0.0, 90.0, 120.0, 155.0, 185.0):
         q = elevation_deg_to_joint_rad(deg)
         assert joint_rad_to_elevation_deg(q) == pytest.approx(deg, abs=1e-9)
 
@@ -217,9 +219,11 @@ joint {{
     if tail is not None:
         samples.append(tail)
 
+    from cad import spec as cad_spec
+
     assert len(samples) == 2
     assert samples[0].sim_time == pytest.approx(1.25)
-    assert samples[0].elevation_deg == pytest.approx(120.0, abs=1e-2)
+    assert samples[0].elevation_deg == pytest.approx(cad_spec.HERBICIDE_STOWED_ANGLE_DEG - 15.0, abs=1e-2)
     assert samples[0].swing_vel_radps == pytest.approx(8.5)
     assert samples[1].sim_time == pytest.approx(1.30)
 

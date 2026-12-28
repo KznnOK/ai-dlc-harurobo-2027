@@ -117,13 +117,13 @@ class HerbicideThrowParams:
     # Key elevation angles (deg: +X = 0, +Z = +90, -X = +180)
     pickup_angle_deg: float = cad_spec.HERBICIDE_PICKUP_ANGLE_DEG  # -58.0
     windup_angle_deg: float = cad_spec.HERBICIDE_WINDUP_ANGLE_DEG  # +185.0
-    release_angle_deg: float = 114.0  # Targets 32-40 deg upward launch for direct hit on 1.2 m weed bottle
+    release_angle_deg: float = 116.0  # Targets ~35 deg launch for direct hit on 1.2 m weed bottle
     # Negative squeeze command (within HERBICIDE_CLAMP_LOWER_ANGLE_DEG = -7.0 deg) for firm
     # compression grasp without oscillation on the low-inertia clamp jaw links.
     clamp_closed_deg: float = -4.0
     clamp_open_deg: float = cad_spec.HERBICIDE_CLAMP_OPEN_ANGLE_DEG  # 55.0
 
-    # Motion timing & speed profiles (trimmed non-throw dwell to keep CI trial sim_time ~5.2s)
+    # Motion timing & speed profiles (trimmed non-throw dwell to keep CI trial sim_time ~5.4s)
     settle_sec: float = 0.50
     approach_offset_x_m: float = 0.060  # Robot starts +60 mm ahead of pickup pose, backs into bottle neck
     approach_speed_mps: float = 0.110
@@ -131,9 +131,9 @@ class HerbicideThrowParams:
     clamp_close_sec: float = 0.25
     windup_omega_radps: float = 2.6  # Smooth carry (~0.18g) while trimming windup sim_time
     windup_hold_sec: float = 0.20
-    preopen_hold_sec: float = 0.0  # Do not open while static at +185 deg (cantilevered CoM tips out)
-    throw_clamp_open_delay_sec: float = 0.010  # Open 10 ms into swing so jaws hit full 55 deg before 114 deg brake
-    throw_omega_radps: float = 9.2  # Target forward swing angular speed (~2.8-3.1 m/s release)
+    preopen_hold_sec: float = 0.20  # Static +185 deg pre-open to full 55 deg (supported by z=54 mm lower rib)
+    throw_clamp_open_delay_sec: float = 0.0  # Clamp already 55 deg open before forward acceleration starts
+    throw_omega_radps: float = 9.0  # Target forward swing angular speed (~2.8-3.1 m/s release)
     post_release_observe_sec: float = 1.25
 
     # Field obstacle (Common Zone rails) and weed target layout (robot at x = 0 after approach)
@@ -1793,7 +1793,7 @@ def render_side_view_replay_html(
         "pickup_deg": cad_spec.HERBICIDE_PICKUP_ANGLE_DEG,
         "hold_z_local": cad_spec.HERBICIDE_BOTTLE_HOLD_Z_LOCAL_MM * 1e-3,
         "wall_x_rel": (cad_spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM * 0.5 + cad_spec.HERBICIDE_CRADLE_CLEARANCE_MM) * 1e-3,
-        "wall_z_min": cad_spec.HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM * 1e-3,
+        "wall_z_min": cad_spec.HERBICIDE_CRADLE_LOWER_RIB_Z_MIN_MM * 1e-3,
         "wall_z_max": cad_spec.HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM * 1e-3,
         "hook_z_min": cad_spec.HERBICIDE_CRADLE_NECK_HOOK_Z_MIN_MM * 1e-3,
         "hook_x_back": cad_spec.HERBICIDE_CRADLE_NECK_HOOK_BACK_X_MM * 1e-3,
@@ -2019,13 +2019,23 @@ def write_side_view_replay_html(
 
 def get_preset_params(preset: str) -> HerbicideThrowParams:
     """Return named parameter presets for reproducing diagnostic runs (current, run3, run4, run5)."""
-    if preset in ("current", "run5"):
+    if preset == "current":
         return HerbicideThrowParams()
+    if preset == "run5":
+        return HerbicideThrowParams(
+            swing_p_gain=260.0,
+            swing_d_gain=5.0,
+            release_angle_deg=114.0,
+            preopen_hold_sec=0.0,
+            throw_omega_radps=9.2,
+            throw_clamp_open_delay_sec=0.010,
+        )
     if preset == "run4":
         return HerbicideThrowParams(
             swing_p_gain=260.0,
             swing_d_gain=5.0,
             release_angle_deg=112.0,
+            preopen_hold_sec=0.0,
             throw_omega_radps=10.5,
             throw_clamp_open_delay_sec=0.035,
         )
@@ -2034,6 +2044,7 @@ def get_preset_params(preset: str) -> HerbicideThrowParams:
             swing_p_gain=120.0,
             swing_d_gain=4.0,
             release_angle_deg=120.0,
+            preopen_hold_sec=0.0,
             throw_omega_radps=8.5,
             throw_clamp_open_delay_sec=0.040,
         )

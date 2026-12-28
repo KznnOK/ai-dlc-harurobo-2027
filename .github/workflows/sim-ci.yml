@@ -54,7 +54,7 @@ jobs:
             -w /workspace \
             -e HARUROBO_EVAL_DIR=/workspace/artifacts \
             "${IMAGE}" \
-            bash -c "set -eo pipefail && source /opt/ros/humble/setup.bash && colcon build --base-paths src && source install/setup.bash && set +e && pytest -v -s; RC=\$?; python3 -m sim.controllers.herbicide_thrower --preset run4 --replay-html /workspace/artifacts/herbicide_replay_run4.html || true; python3 -m sim.controllers.herbicide_thrower --preset run5 --replay-html /workspace/artifacts/herbicide_replay_run5.html || true; exit \$RC"
+            bash -c "set -eo pipefail && source /opt/ros/humble/setup.bash && colcon build --base-paths src && source install/setup.bash && set +e && pytest -v -s; RC=\$?; python3 -m sim.controllers.herbicide_thrower --preset current --replay-html /workspace/artifacts/herbicide_replay_current.html || true; exit \$RC"
 
       - name: Generate evaluation summary and SVG plots
         if: always()
