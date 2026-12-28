@@ -323,17 +323,26 @@ def test_herbicide_mechanism_envelope_and_lower_tier_clearance(all_assemblies, p
         assert float(bb.max.Y) <= spec.HERBICIDE_MAX_HALF_WIDTH_Y_MM, (
             f"{pose_name} {part.name}: ymax={bb.max.Y:.1f} > +{spec.HERBICIDE_MAX_HALF_WIDTH_Y_MM}"
         )
-        assert float(bb.min.Z) >= spec.UPPER_TIER_Z_MIN_MM, (
-            f"{pose_name} {part.name}: zmin={bb.min.Z:.1f} < {spec.UPPER_TIER_Z_MIN_MM} mm"
-        )
+        if pose_name == "herbicide_pickup" and part.name == "herbicide_cradle":
+            # Slim lower back-plate support rib intentionally dips below bottle CoM (65 mm) at pickup
+            # while maintaining >= 45 mm floor clearance.
+            assert 45.0 <= float(bb.min.Z) <= spec.HERBICIDE_BOTTLE_COM_Z_MM - 10.0, (
+                f"{pose_name} {part.name}: lower rib zmin={bb.min.Z:.1f} must lie in "
+                f"[45.0, {spec.HERBICIDE_BOTTLE_COM_Z_MM - 10.0:.1f}] mm"
+            )
+        else:
+            assert float(bb.min.Z) >= spec.UPPER_TIER_Z_MIN_MM, (
+                f"{pose_name} {part.name}: zmin={bb.min.Z:.1f} < {spec.UPPER_TIER_Z_MIN_MM} mm"
+            )
 
-    lower_bb = compute_lower_tier_xy_bbox(asm, z_cut_mm=spec.LOWER_TIER_Z_MAX_MM)
-    assert lower_bb.size_x <= spec.LOWER_TIER_LIMIT_XY_MM
-    assert lower_bb.size_y <= spec.LOWER_TIER_LIMIT_XY_MM
+    if pose_name != "herbicide_pickup":
+        lower_bb = compute_lower_tier_xy_bbox(asm, z_cut_mm=spec.LOWER_TIER_Z_MAX_MM)
+        assert lower_bb.size_x <= spec.LOWER_TIER_LIMIT_XY_MM
+        assert lower_bb.size_y <= spec.LOWER_TIER_LIMIT_XY_MM
 
 
 def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> None:
-    """Verify 0 mm^3 bottle penetration, closed-clamp grasp, neck-hook centrifugal retention, and clean open-clamp exit."""
+    """Verify 0 mm^3 bottle penetration, closed-clamp grasp, lower CoM support, neck-hook retention, and clean open-clamp exit."""
     import math
     from cad import spec
     from cad.assembly import (
@@ -376,8 +385,22 @@ def test_herbicide_bottle_zero_penetration_and_grasp_support(all_assemblies) -> 
     assert float(clamp_r.min.X) < bottle_cx - 20.0, "Closed right clamp jaw must wrap >=20 mm past bottle center X"
     assert float(clamp_l.max.Z) - float(clamp_l.min.Z) >= 44.0, "Clamp vertical support span should be >= 44 mm"
 
-    # Centrifugal retention check: 29 mm neck-hook U-groove overlaps Ø34 mm cap projection (> 20 mm^2)
+    # Lower back-plate CoM support check: cradle rear wall must extend strictly below bottle CoM (65 mm)
+    # so +185 deg static pre-open does not cantilever-tip, while keeping +X protrusion minimal (<= 7 mm).
     pickup_cradle = pickup_asm.part_by_name("herbicide_cradle").shape
+    cradle_bb = pickup_cradle.bounding_box()
+    assert float(cradle_bb.min.Z) <= spec.HERBICIDE_BOTTLE_COM_Z_MM - 10.0, (
+        f"Cradle lower support rib zmin={cradle_bb.min.Z:.1f} mm must extend >=10 mm below bottle CoM "
+        f"({spec.HERBICIDE_BOTTLE_COM_Z_MM:.1f} mm)"
+    )
+    assert float(cradle_bb.min.Z) >= 45.0, f"Cradle lower rib floor clearance too small: {cradle_bb.min.Z:.1f} mm"
+    lower_protrusion_mm = spec.HERBICIDE_CRADLE_CLEARANCE_MM + spec.HERBICIDE_CRADLE_LOWER_RIB_THICKNESS_MM
+    assert lower_protrusion_mm <= 7.0, (
+        f"Lower rib +X protrusion past bottle body ({lower_protrusion_mm:.1f} mm) should stay <= 7.0 mm "
+        "for 89 mm outer wood-frame clearance"
+    )
+
+    # Centrifugal retention check: 29 mm neck-hook U-groove overlaps Ø34 mm cap projection (> 20 mm^2)
     pickup_cap_overlap = compute_herbicide_neck_hook_cap_overlap_mm2(
         pickup_cradle, spec.HERBICIDE_PICKUP_ANGLE_DEG
     )

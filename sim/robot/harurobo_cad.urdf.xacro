@@ -115,7 +115,7 @@
     ixz="${cad_herbicide_arm_link_ixz}"
     iyz="${cad_herbicide_arm_link_iyz}"/>
   <!-- Positive rotation about +Y sweeps +Z -> +X (forward throwing motion):
-       q = 0 is stowed (+135 deg); q < 0 is windup (+185 deg); q > 0 is release/pickup. -->
+       q = 0 is stowed (+155 deg); q < 0 is windup (+185 deg); q > 0 is release/pickup. -->
   <joint name="herbicide_swing_joint" type="revolute">
     <parent link="herbicide_mount_link"/>
     <child link="herbicide_arm_link"/>
