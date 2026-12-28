@@ -631,10 +631,20 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
 
     # Rear acceleration push wall (+X side of bottle body, extends up to neck-hook top)
     outer_wall = _box_from_bounds(r_clear, r_clear + t_wall, -half_y, half_y, z_wall_min, z_wall_max)
-    # 30 mm neck-hook U-groove (z = 186..194 mm): clears Ø28 mm neck by 1 mm/side, hooks Ø34 mm cap
-    # by 2 mm/side against centrifugal pull-out, and opens cleanly toward -X (tangent-forward release).
+    # Slim lower back-plate support rib (z = 54..112 mm, t = 5 mm) extending below bottle CoM (65 mm)
+    # so the bottle rests stably in the L-cradle at +185 deg windup with 55 deg pre-opened clamp jaws.
+    lower_rib = _box_from_bounds(
+        r_clear,
+        r_clear + spec.HERBICIDE_CRADLE_LOWER_RIB_THICKNESS_MM,
+        -spec.HERBICIDE_CRADLE_LOWER_RIB_HALF_WIDTH_Y_MM,
+        spec.HERBICIDE_CRADLE_LOWER_RIB_HALF_WIDTH_Y_MM,
+        spec.HERBICIDE_CRADLE_LOWER_RIB_Z_MIN_MM,
+        z_wall_min,
+    )
+    # 29 mm neck-hook U-groove (z = 186..194 mm): clears Ø28 mm neck by 0.5 mm/side, hooks Ø34 mm cap
+    # by 2.5 mm/side against centrifugal pull-out, and opens cleanly toward -X (tangent-forward release).
     hook_outer_y = spec.HERBICIDE_CRADLE_NECK_HOOK_OUTER_HALF_Y_MM  # 28.0 mm
-    neck_slot_r = spec.HERBICIDE_CRADLE_NECK_SLOT_HALF_Y_MM  # 15.0 mm (30 mm width)
+    neck_slot_r = spec.HERBICIDE_CRADLE_NECK_SLOT_HALF_Y_MM  # 14.5 mm (29 mm width)
     neck_hook_raw = _box_from_bounds(
         spec.HERBICIDE_CRADLE_NECK_HOOK_BACK_X_MM,
         r_clear + t_wall,
@@ -656,7 +666,7 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
     )
     neck_hook_wall = neck_hook_raw.cut(neck_slot_cyl).cut(neck_slot_open)
 
-    # Upper & lower hinge clevis ears on left/right of outer wall (clear clamp Z = 124..160)
+    # Upper & lower hinge clevis ears on left/right of outer wall (clear clamp Z = 118..164)
     hinge_x = spec.HERBICIDE_CLAMP_HINGE_X_REL_MM  # 29.5 mm (clears outer wall x = 35.0 mm)
     hinge_y = spec.HERBICIDE_CLAMP_HINGE_Y_MM  # 44.0 mm
     ear_shapes: list[b3d.Shape] = []
@@ -669,7 +679,7 @@ def _build_herbicide_mechanism(pose: spec.RobotPoseConfig) -> list[PartItem]:
             _box_from_bounds(hinge_x - 5.0, r_clear + t_wall, ey0, ey1, spec.HERBICIDE_CLAMP_Z_MAX_MM + 1.0, spec.HERBICIDE_CLAMP_Z_MAX_MM + 6.0)
         )
 
-    cradle_bottle = _fuse_all([outer_wall, neck_hook_wall, *ear_shapes])
+    cradle_bottle = _fuse_all([outer_wall, lower_rib, neck_hook_wall, *ear_shapes])
     cradle_arm_raw = _bottle_frame_to_arm_local(cradle_bottle)
 
     # Lumped clamp servo mounted on back of cradle outer wall (centered between twin arm bars)
