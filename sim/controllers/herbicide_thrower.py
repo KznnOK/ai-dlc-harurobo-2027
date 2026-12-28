@@ -535,6 +535,7 @@ def generate_herbicide_test_world_sdf(
     *,
     include_weed_target: bool = True,
     bottle_xy: tuple[float, float] | None = None,
+    real_time_factor: float = 1.0,
 ) -> str:
     """Generate a self-contained Gazebo Fortress world SDF for herbicide pickup/throw tests."""
     bx, by = herbicide_pickup_bottle_xy_local() if bottle_xy is None else bottle_xy
@@ -591,8 +592,8 @@ def generate_herbicide_test_world_sdf(
   <world name="{WORLD_NAME}">
     <physics name="herbicide_dart" type="dart">
       <max_step_size>{params.physics_step_sec:.6f}</max_step_size>
-      <real_time_factor>1.0</real_time_factor>
-      <real_time_update_rate>{int(round(1.0 / params.physics_step_sec))}</real_time_update_rate>
+      <real_time_factor>{real_time_factor:.4f}</real_time_factor>
+      <real_time_update_rate>{int(round(real_time_factor / params.physics_step_sec))}</real_time_update_rate>
     </physics>
 
     <plugin
@@ -1454,8 +1455,11 @@ def run_herbicide_throw_trial(
     cad_build_dir: Path = DEFAULT_CAD_BUILD_DIR,
     timeout_sec: float = 45.0,
     base_env: Mapping[str, str] | None = None,
+    gui: bool = False,
+    real_time_factor: float = 1.0,
+    replay_html_path: Path | None = None,
 ) -> HerbicideTrialReport:
-    """Execute one headless Gazebo Fortress trial for the herbicide swing-arm mechanism."""
+    """Execute one Gazebo Fortress trial (headless by default, or GUI with `gui=True`)."""
     if shutil.which("ign") is None:
         raise RuntimeError("Gazebo Fortress (`ign`) is not installed in this environment")
 
@@ -1476,6 +1480,7 @@ def run_herbicide_throw_trial(
         robot_sdf,
         params,
         include_weed_target=include_weed_target,
+        real_time_factor=real_time_factor,
     )
 
     t_pickup_check, t_windup_check, t_throw_start = compute_phase_timestamps(params)
@@ -1510,12 +1515,16 @@ def run_herbicide_throw_trial(
             f"{ROBOT_CMD_VEL_TOPIC}@geometry_msgs/msg/Twist]ignition.msgs.Twist",
         ]
 
+        gz_cmd = ["ign", "gazebo", "-r", "-v", "2", str(world_path)]
+        if not gui:
+            gz_cmd.insert(2, "-s")
+
         with (
             tempfile.TemporaryFile(mode="w+", encoding="utf-8") as gz_log,
             tempfile.TemporaryFile(mode="w+", encoding="utf-8") as bridge_log,
         ):
             gz_proc = subprocess.Popen(
-                ["ign", "gazebo", "-s", "-r", "-v", "2", str(world_path)],
+                gz_cmd,
                 stdout=gz_log,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -1705,7 +1714,7 @@ def run_herbicide_throw_trial(
         ]
         reached = sim_time_reached - t_offset
 
-    return analyze_trial_telemetry(
+    report = analyze_trial_telemetry(
         trial_index=trial_index,
         params=params,
         bottle_poses=rel_bottle,
@@ -1720,3 +1729,373 @@ def run_herbicide_throw_trial(
         fatal_errors=fatal_errors,
         run_throw=run_throw,
     )
+    if replay_html_path is not None:
+        write_side_view_replay_html(
+            replay_html_path,
+            params=params,
+            report=report,
+            robot_poses=rel_robot,
+            bottle_poses=rel_bottle,
+            weed_poses=rel_weed,
+            joint_samples=rel_js,
+            t_throw_start=t_throw_start,
+        )
+    return report
+
+
+# =============================================================================
+# Side-View Interactive Slow-Motion HTML Replay & CLI Entrypoint
+# =============================================================================
+def render_side_view_replay_html(
+    *,
+    params: HerbicideThrowParams,
+    report: HerbicideTrialReport,
+    robot_poses: Sequence[ObjectPose],
+    bottle_poses: Sequence[ObjectPose],
+    weed_poses: Sequence[ObjectPose],
+    joint_samples: Sequence[JointStateSample],
+    t_throw_start: float,
+    max_frames: int = 800,
+) -> str:
+    """Render a self-contained HTML5 Canvas side-view slow-motion replay from Gazebo telemetry."""
+    if not bottle_poses:
+        frames: list[dict[str, float]] = []
+    else:
+        step = max(1, len(bottle_poses) // max_frames)
+        sampled = list(bottle_poses[::step])
+        if sampled[-1].sim_time != bottle_poses[-1].sim_time:
+            sampled.append(bottle_poses[-1])
+        frames = []
+        for bp in sampled:
+            rp = _nearest_pose(robot_poses, bp.sim_time)
+            jp = _nearest_joint_sample(joint_samples, bp.sim_time)
+            wp = _nearest_pose(weed_poses, bp.sim_time) if weed_poses else None
+            frames.append(
+                {
+                    "t": round(bp.sim_time, 4),
+                    "rx": round(rp.x, 4) if rp else 0.0,
+                    "bx": round(bp.x, 4),
+                    "bz": round(bp.z, 4),
+                    "bp": round(bp.pitch, 4),
+                    "elev": round(jp.elevation_deg, 2) if jp else params.pickup_angle_deg,
+                    "omega": round(jp.swing_vel_radps, 2) if jp else 0.0,
+                    "clamp": round(math.degrees(jp.clamp_left_pos_rad), 1) if jp else 0.0,
+                    "wx": round(wp.x, 4) if wp else params.weed_target_x_m,
+                    "wz": round(wp.z, 4) if wp else 0.0,
+                    "wp": round(wp.pitch, 4) if wp else 0.0,
+                }
+            )
+
+    meta = {
+        "pivot_x": cad_spec.HERBICIDE_PIVOT_X_MM * 1e-3,
+        "pivot_z": cad_spec.HERBICIDE_PIVOT_Z_MM * 1e-3,
+        "arm_r": cad_spec.HERBICIDE_ARM_RADIUS_MM * 1e-3,
+        "pickup_deg": cad_spec.HERBICIDE_PICKUP_ANGLE_DEG,
+        "hold_z_local": cad_spec.HERBICIDE_BOTTLE_HOLD_Z_LOCAL_MM * 1e-3,
+        "wall_x_rel": (cad_spec.HERBICIDE_BOTTLE_BODY_DIAMETER_MM * 0.5 + cad_spec.HERBICIDE_CRADLE_CLEARANCE_MM) * 1e-3,
+        "wall_z_min": cad_spec.HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM * 1e-3,
+        "wall_z_max": cad_spec.HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM * 1e-3,
+        "hook_z_min": cad_spec.HERBICIDE_CRADLE_NECK_HOOK_Z_MIN_MM * 1e-3,
+        "hook_x_back": cad_spec.HERBICIDE_CRADLE_NECK_HOOK_BACK_X_MM * 1e-3,
+        "com_z": HERBICIDE_COM_Z_M,
+        "rail_near_x": params.common_zone_near_rail_x_m,
+        "rail_far_x": params.common_zone_near_rail_x_m + WOOD_WIDTH_M + params.common_zone_width_m,
+        "wood_w": WOOD_WIDTH_M,
+        "wood_h": WOOD_HEIGHT_M,
+        "t_throw_start": round(t_throw_start, 4),
+        "title": (
+            f"Herbicide Throw Replay | rel={params.release_angle_deg:.0f}deg, "
+            f"omega={params.throw_omega_radps:.1f}rad/s, delay={params.throw_clamp_open_delay_sec*1000:.0f}ms | "
+            f"Land X={report.landing_x_m:.3f}m, Launch={report.release.launch_angle_deg:.1f}deg, "
+            f"v={report.release.bottle_speed_mps:.2f}m/s"
+        ),
+    }
+
+    payload_json = json.dumps({"meta": meta, "frames": frames}, separators=(",", ":"))
+    return f"""<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"/>
+<title>Herbicide Throw Side-View Replay</title>
+<style>
+  body {{ font-family: system-ui, sans-serif; background: #111827; color: #f3f4f6; margin: 16px; }}
+  h2 {{ font-size: 15px; margin: 0 0 10px 0; color: #93c5fd; }}
+  canvas {{ background: #0f172a; border: 1px solid #334155; border-radius: 6px; display: block; }}
+  .bar {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }}
+  button, select {{ background: #1e293b; color: #f8fafc; border: 1px solid #475569; border-radius: 4px; padding: 5px 10px; cursor: pointer; }}
+  button:hover {{ background: #334155; }}
+  input[type=range] {{ flex: 1; min-width: 240px; }}
+  .hud {{ font-family: ui-monospace, monospace; font-size: 13px; margin-top: 8px; color: #cbd5e1; }}
+  .legend {{ font-size: 12px; color: #94a3b8; margin-top: 6px; }}
+</style>
+</head>
+<body>
+<h2 id="title"></h2>
+<canvas id="cv" width="1100" height="540"></canvas>
+<div class="bar">
+  <button id="play">Pause</button>
+  <button id="prev">◀ -1</button>
+  <button id="next">+1 ▶</button>
+  <button id="jump">Jump to Throw</button>
+  <label>Speed:
+    <select id="spd">
+      <option value="0.05">0.05x (20x slow)</option>
+      <option value="0.1" selected>0.10x (10x slow)</option>
+      <option value="0.25">0.25x</option>
+      <option value="0.5">0.50x</option>
+      <option value="1.0">1.00x (real-time)</option>
+    </select>
+  </label>
+  <input id="scrub" type="range" min="0" max="0" value="0"/>
+</div>
+<div class="hud" id="hud"></div>
+<div class="legend">Legend: Orange = Swing Arm + Back Push-Plate (ends at z=112mm) + 29mm U-Groove | Yellow = 500ml Herbicide Bottle (Red dot = CoM z=65mm) | Green = 1000ml Weed Bottle | Brown = 89mm Common Zone Wood Rails</div>
+<script>
+const DATA = {payload_json};
+const M = DATA.meta, F = DATA.frames;
+document.getElementById("title").textContent = M.title;
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const scrub = document.getElementById("scrub"), hud = document.getElementById("hud");
+const playBtn = document.getElementById("play"), spdSel = document.getElementById("spd");
+scrub.max = Math.max(0, F.length - 1);
+
+// World X in [-0.95, 1.65] -> canvas [40, 1060], Z in [-0.08, 1.15] -> canvas [500, 20]
+const X0 = -0.95, X1 = 1.65, Z0 = -0.08, Z1 = 1.15;
+const sx = x => 40 + (x - X0) / (X1 - X0) * (cv.width - 80);
+const sz = z => (cv.height - 40) - (z - Z0) / (Z1 - Z0) * (cv.height - 60);
+const scale = (cv.width - 80) / (X1 - X0);
+
+function drawBottle(bx, bz, pitch, bodyR, bodyH, neckR, neckH, capR, capH, color, showCom) {{
+  ctx.save();
+  ctx.translate(sx(bx), sz(bz));
+  // Gazebo positive pitch about +Y rotates +Z toward +X (clockwise on screen X-right, Z-up)
+  ctx.rotate(pitch);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 1.2;
+  const rect = (r, z0, h) => {{
+    ctx.fillRect(-r * scale, -(z0 + h) * scale, 2 * r * scale, h * scale);
+    ctx.strokeRect(-r * scale, -(z0 + h) * scale, 2 * r * scale, h * scale);
+  }};
+  rect(bodyR, 0, bodyH);
+  rect(neckR, bodyH, neckH);
+  rect(capR, bodyH + neckH, capH);
+  if (showCom) {{
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.arc(0, -M.com_z * scale, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }}
+  ctx.restore();
+}}
+
+function drawFrame(idx) {{
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // Grid
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  for (let x = -0.8; x <= 1.61; x += 0.2) {{
+    ctx.beginPath(); ctx.moveTo(sx(x), 15); ctx.lineTo(sx(x), sz(0)); ctx.stroke();
+    ctx.fillStyle = "#64748b"; ctx.font = "11px monospace";
+    ctx.fillText(x.toFixed(1) + "m", sx(x) - 12, sz(0) + 16);
+  }}
+  // Floor
+  ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(20, sz(0)); ctx.lineTo(cv.width - 20, sz(0)); ctx.stroke();
+  // Common zone rails
+  ctx.fillStyle = "#a16207";
+  for (const rx of [M.rail_near_x, M.rail_far_x]) {{
+    ctx.fillRect(sx(rx), sz(M.wood_h), M.wood_w * scale, M.wood_h * scale);
+  }}
+  if (!F.length) return;
+  const f = F[idx];
+  // Trail of bottle origin
+  ctx.strokeStyle = "rgba(250, 204, 21, 0.35)"; ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let k = 0; k <= idx; k++) {{
+    const p = F[k];
+    if (k === 0) ctx.moveTo(sx(p.bx), sz(p.bz)); else ctx.lineTo(sx(p.bx), sz(p.bz));
+  }}
+  ctx.stroke();
+
+  // Robot chassis & pivot mount
+  ctx.fillStyle = "#475569";
+  ctx.fillRect(sx(f.rx - 0.226), sz(0.138), 0.452 * scale, 0.118 * scale);
+  const px = f.rx + M.pivot_x, pz = M.pivot_z;
+  ctx.strokeStyle = "#64748b"; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(sx(px), sz(0.138)); ctx.lineTo(sx(px), sz(pz)); ctx.stroke();
+
+  // Swing arm + cradle back-plate + 29mm U-groove
+  const rad = f.elev * Math.PI / 180;
+  const cx = px + M.arm_r * Math.cos(rad), cz = pz + M.arm_r * Math.sin(rad);
+  ctx.strokeStyle = "#f97316"; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(sx(px), sz(pz)); ctx.lineTo(sx(cx), sz(cz)); ctx.stroke();
+
+  // Rigidly rotate cradle local coords around hold center by delta = elev - pickup_deg
+  const dRad = (f.elev - M.pickup_deg) * Math.PI / 180;
+  const toWorld = (xl, zl) => {{
+    const dz = zl - M.hold_z_local;
+    return [
+      cx + xl * Math.cos(dRad) - dz * Math.sin(dRad),
+      cz + xl * Math.sin(dRad) + dz * Math.cos(dRad),
+    ];
+  }};
+  // Back push-plate (z=112..194mm)
+  const [w0x, w0z] = toWorld(M.wall_x_rel, M.wall_z_min);
+  const [w1x, w1z] = toWorld(M.wall_x_rel, M.wall_z_max);
+  ctx.strokeStyle = "#fb923c"; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(sx(w0x), sz(w0z)); ctx.lineTo(sx(w1x), sz(w1z)); ctx.stroke();
+  // U-groove neck hook (z=190mm, x=-22..+35mm)
+  const [h0x, h0z] = toWorld(M.hook_x_back, M.hook_z_min + 0.004);
+  const [h1x, h1z] = toWorld(M.wall_x_rel, M.hook_z_min + 0.004);
+  ctx.strokeStyle = "#fde047"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(sx(h0x), sz(h0z)); ctx.lineTo(sx(h1x), sz(h1z)); ctx.stroke();
+  // Clamp open/closed indicator dot on arm
+  ctx.fillStyle = f.clamp > 25 ? "#22c55e" : "#ef4444";
+  ctx.beginPath(); ctx.arc(sx(px), sz(pz), 6, 0, Math.PI * 2); ctx.fill();
+
+  // Weed bottle & Herbicide bottle
+  drawBottle(f.wx, f.wz, f.wp, 0.041, 0.225, 0.014, 0.025, 0.017, 0.020, "#65a30d", false);
+  drawBottle(f.bx, f.bz, f.bp, 0.0335, 0.170, 0.014, 0.025, 0.017, 0.020, "#facc15", true);
+
+  hud.textContent =
+    `t=${{f.t.toFixed(3)}}s | elev=${{f.elev.toFixed(1)}}deg | omega=${{f.omega.toFixed(2)}}rad/s | ` +
+    `clamp=${{f.clamp.toFixed(1)}}deg (${{f.clamp > 25 ? "OPEN" : "CLOSED"}}) | ` +
+    `bottle=(x:${{f.bx.toFixed(3)}}m, z:${{f.bz.toFixed(3)}}m, pitch:${{(f.bp*180/Math.PI).toFixed(1)}}deg)`;
+}}
+
+let idx = 0, playing = true, lastTs = null, accSim = 0;
+function step(ts) {{
+  if (lastTs !== null && playing && F.length > 1) {{
+    const dtReal = Math.min(0.05, (ts - lastTs) / 1000);
+    accSim += dtReal * parseFloat(spdSel.value);
+    while (idx < F.length - 1 && (F[idx + 1].t - F[0].t) <= accSim) idx++;
+    if (idx >= F.length - 1) {{ idx = 0; accSim = 0; }}
+    scrub.value = idx;
+  }}
+  lastTs = ts;
+  drawFrame(idx);
+  requestAnimationFrame(step);
+}}
+playBtn.onclick = () => {{ playing = !playing; playBtn.textContent = playing ? "Pause" : "Play"; }};
+document.getElementById("prev").onclick = () => {{ playing = false; playBtn.textContent = "Play"; idx = Math.max(0, idx - 1); accSim = F[idx].t - F[0].t; scrub.value = idx; }};
+document.getElementById("next").onclick = () => {{ playing = false; playBtn.textContent = "Play"; idx = Math.min(F.length - 1, idx + 1); accSim = F[idx].t - F[0].t; scrub.value = idx; }};
+document.getElementById("jump").onclick = () => {{
+  const j = F.findIndex(p => p.t >= M.t_throw_start - 0.15);
+  if (j >= 0) {{ idx = j; accSim = F[idx].t - F[0].t; scrub.value = idx; }}
+}};
+scrub.oninput = () => {{ idx = parseInt(scrub.value, 10); accSim = F[idx].t - F[0].t; }};
+requestAnimationFrame(step);
+</script>
+</body>
+</html>
+"""
+
+
+def write_side_view_replay_html(
+    output_path: Path,
+    *,
+    params: HerbicideThrowParams,
+    report: HerbicideTrialReport,
+    robot_poses: Sequence[ObjectPose],
+    bottle_poses: Sequence[ObjectPose],
+    weed_poses: Sequence[ObjectPose],
+    joint_samples: Sequence[JointStateSample],
+    t_throw_start: float,
+) -> Path:
+    """Write interactive side-view HTML5 replay to `output_path`."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    html = render_side_view_replay_html(
+        params=params,
+        report=report,
+        robot_poses=robot_poses,
+        bottle_poses=bottle_poses,
+        weed_poses=weed_poses,
+        joint_samples=joint_samples,
+        t_throw_start=t_throw_start,
+    )
+    output_path.write_text(html, encoding="utf-8")
+    return output_path
+
+
+def get_preset_params(preset: str) -> HerbicideThrowParams:
+    """Return named parameter presets for reproducing diagnostic runs (current, run3, run4, run5)."""
+    if preset in ("current", "run5"):
+        return HerbicideThrowParams()
+    if preset == "run4":
+        return HerbicideThrowParams(
+            swing_p_gain=260.0,
+            swing_d_gain=5.0,
+            release_angle_deg=112.0,
+            throw_omega_radps=10.5,
+            throw_clamp_open_delay_sec=0.035,
+        )
+    if preset == "run3":
+        return HerbicideThrowParams(
+            swing_p_gain=120.0,
+            swing_d_gain=4.0,
+            release_angle_deg=120.0,
+            throw_omega_radps=8.5,
+            throw_clamp_open_delay_sec=0.040,
+        )
+    raise ValueError(f"Unknown preset: {preset!r}. Choose from: current, run3, run4, run5")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI runner for local Gazebo GUI playback and/or side-view HTML5 slow-motion replay."""
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Run a single herbicide swing-arm Gazebo trial with optional GUI or HTML replay."
+    )
+    parser.add_argument(
+        "--preset",
+        default="current",
+        choices=("current", "run3", "run4", "run5"),
+        help="Parameter preset to reproduce (run4=downward slam, run5/current=backward flip, run3=forward arc).",
+    )
+    parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="Launch Ignition Gazebo with 3D GUI instead of headless `-s` mode.",
+    )
+    parser.add_argument(
+        "--rtf",
+        type=float,
+        default=1.0,
+        help="Gazebo real_time_factor (e.g. 0.25 for 4x slow-motion in GUI mode).",
+    )
+    parser.add_argument(
+        "--replay-html",
+        type=Path,
+        default=None,
+        help="Write a self-contained side-view slow-motion HTML5 replay (e.g. cad/build/herbicide_replay.html).",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=120.0,
+        help="Wall-clock timeout in seconds (increase when using --gui / low --rtf).",
+    )
+    args = parser.parse_args(argv)
+
+    params = get_preset_params(args.preset)
+    report = run_herbicide_throw_trial(
+        params,
+        trial_index=1,
+        run_throw=True,
+        include_weed_target=True,
+        timeout_sec=args.timeout,
+        gui=args.gui,
+        real_time_factor=args.rtf,
+        replay_html_path=args.replay_html,
+    )
+    summary = summarize_repeatability_trials([report], params)
+    print(render_herbicide_report_markdown(summary))
+    if args.replay_html is not None:
+        print(f"Saved side-view interactive replay to: {args.replay_html}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

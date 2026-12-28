@@ -43,10 +43,12 @@ from sim.controllers.herbicide_thrower import (
     cradle_hold_center_robot_frame,
     elevation_deg_to_joint_rad,
     generate_herbicide_test_world_sdf,
+    get_preset_params,
     herbicide_pickup_bottle_xy_local,
     inject_herbicide_control_plugins,
     joint_rad_to_elevation_deg,
     render_herbicide_report_markdown,
+    render_side_view_replay_html,
     render_three_tier_bottle_sdf,
     run_herbicide_throw_trial,
     summarize_repeatability_trials,
@@ -285,6 +287,19 @@ def test_analyze_trial_telemetry_and_report_rendering(tmp_path: Path) -> None:
 
     json_path, md_path = write_herbicide_diagnostic_reports(summary, tmp_path)
     assert json_path.is_file() and md_path.is_file()
+
+    assert get_preset_params("run4").release_angle_deg == pytest.approx(112.0)
+    assert get_preset_params("run5").throw_clamp_open_delay_sec == pytest.approx(0.010)
+    html = render_side_view_replay_html(
+        params=params,
+        report=report,
+        robot_poses=robot_poses,
+        bottle_poses=bottle_poses,
+        weed_poses=weed_poses,
+        joint_samples=joint_samples,
+        t_throw_start=t_throw,
+    )
+    assert "<canvas" in html and "Jump to Throw" in html
 
 
 # =============================================================================
