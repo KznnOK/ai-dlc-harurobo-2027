@@ -184,7 +184,7 @@ HERBICIDE_CHEEK_Y_INNER_MM: float = 44.0  # Clears twin arm bars (|y| <= 38) by 
 HERBICIDE_CHEEK_Y_OUTER_MM: float = 58.0
 
 # Key elevation angles (side-view deg: +X = 0, +Z = +90, -X = +180)
-HERBICIDE_STOWED_ANGLE_DEG: float = 135.0
+HERBICIDE_STOWED_ANGLE_DEG: float = 155.0  # Folded back so extended lower rib stays <= 650 mm Z max
 HERBICIDE_PICKUP_ANGLE_DEG: float = -58.0
 HERBICIDE_WINDUP_ANGLE_DEG: float = 185.0
 HERBICIDE_RELEASE_ANGLE_DEG: float = 120.0
@@ -200,11 +200,18 @@ HERBICIDE_ARM_BAR_HEIGHT_MM: float = 16.0
 # Combines rear acceleration push wall (+X body side) + 30 mm neck-hook U-groove (z = 186..194 mm)
 # that clears Ø28 mm neck by 1 mm/side and hooks Ø34 mm cap by 2 mm/side against centrifugal pull-out.
 HERBICIDE_BOTTLE_HOLD_Z_LOCAL_MM: float = 179.5  # Reference point on bottle axis at radius R
+HERBICIDE_BOTTLE_COM_Z_MM: float = 65.0  # Bottom-weighted superball CoM height above bottle base
 HERBICIDE_CRADLE_CLEARANCE_MM: float = 1.5  # Radial clearance from Ø67 mm bottle body
 HERBICIDE_CRADLE_WALL_THICKNESS_MM: float = 8.0
 HERBICIDE_CRADLE_HALF_WIDTH_Y_MM: float = 39.0
-HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM: float = 112.0  # Strictly >= 110 mm in pickup pose
+HERBICIDE_CRADLE_OUTER_WALL_Z_MIN_MM: float = 112.0  # Upper push-plate & clevis ear lower bound
 HERBICIDE_CRADLE_OUTER_WALL_Z_MAX_MM: float = 194.0  # Extends up to neck-hook U-groove top
+# Slim lower back-plate support rib extending below bottle CoM (z = 65 mm) so +185 deg static
+# pre-open and forward throw acceleration never cantilever-tip the bottle backward.
+# Kept 5 mm thick (+6.5 mm past Ø67 body) for 89 mm wood-frame clearance and stowed z_max <= 699 mm.
+HERBICIDE_CRADLE_LOWER_RIB_Z_MIN_MM: float = 54.0  # 11 mm below CoM (65 mm); stowed z_max = 698.3 mm
+HERBICIDE_CRADLE_LOWER_RIB_THICKNESS_MM: float = 5.0
+HERBICIDE_CRADLE_LOWER_RIB_HALF_WIDTH_Y_MM: float = 22.0  # 44 mm centered rib width
 HERBICIDE_CRADLE_NECK_HOOK_Z_MIN_MM: float = 186.0  # Strictly above Ø67 mm body top (z = 170 mm)
 HERBICIDE_CRADLE_NECK_HOOK_Z_MAX_MM: float = 194.0  # 1 mm below Ø34 mm cap bottom (z = 195 mm)
 HERBICIDE_CRADLE_NECK_HOOK_BACK_X_MM: float = -22.0  # Extends 22 mm past bottle axis to hook Ø34 cap
