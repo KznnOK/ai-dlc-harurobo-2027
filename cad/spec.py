@@ -184,7 +184,7 @@ HERBICIDE_CHEEK_Y_INNER_MM: float = 44.0  # Clears twin arm bars (|y| <= 38) by 
 HERBICIDE_CHEEK_Y_OUTER_MM: float = 58.0
 
 # Key elevation angles (side-view deg: +X = 0, +Z = +90, -X = +180)
-HERBICIDE_STOWED_ANGLE_DEG: float = 135.0
+HERBICIDE_STOWED_ANGLE_DEG: float = 155.0  # Folded back so extended lower rib stays <= 650 mm Z max
 HERBICIDE_PICKUP_ANGLE_DEG: float = -58.0
 HERBICIDE_WINDUP_ANGLE_DEG: float = 185.0
 HERBICIDE_RELEASE_ANGLE_DEG: float = 120.0
