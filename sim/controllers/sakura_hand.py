@@ -164,7 +164,7 @@ class SakuraHandParams:
     # Key joint setpoints (meters)
     pickup_lift_m: float = 0.130  # Fork z_mid = 190 mm (clears Ø67 body 170 mm & Ø34 cap 195 mm)
     carry_lift_m: float = 0.000  # Fork z_mid = 320 mm (bottle bottom ~129 mm, clears 89 mm rails)
-    drop_lift_m: float = 0.122  # Fork z_mid = 198 mm (bottle bottom ~7 mm above floor; low-drop release)
+    drop_lift_m: float = 0.130  # Full stroke: soft-land bottle & unload cap (1 mm clearance) before fork pull
     pickup_slide_m: float = 0.080  # Bottle center y = 0.297 + 0.080 = 0.377 m (22.5 mm initial gap)
     carry_slide_m: float = 0.000  # Retracted within compact footprint during transport
     fork_hold_m: float = 0.000
@@ -402,6 +402,7 @@ def compute_sakura_phase_timestamps(params: SakuraHandParams) -> SakuraPhaseTime
             slot_after_lifts.append(t)
             t += params.drop_slide_retract_sec
         else:
+            t += params.drop_lift_after_sec
             t += params.final_observe_sec
             slot_after_lifts.append(t)
 
@@ -658,10 +659,24 @@ def compute_sakura_command_profile(
                 )
             t = t_next
         else:
+            # Lift hand clear of the final placed bottle so freestanding stability is verified
+            t_next = t + params.drop_lift_after_sec
+            if sim_t < t_next:
+                lift = _lerp(params.drop_lift_m, params.carry_lift_m, (sim_t - t) / max(1e-4, params.drop_lift_after_sec))
+                return SakuraCommandSetpoint(
+                    lift,
+                    drop_slide,
+                    forks_after,  # type: ignore[arg-type]
+                    robot_xs[idx],
+                    0.0,
+                    False,
+                )
+            t = t_next
+
             t_next = t + params.final_observe_sec
             if sim_t < t_next:
                 return SakuraCommandSetpoint(
-                    params.drop_lift_m,
+                    params.carry_lift_m,
                     drop_slide,
                     forks_after,  # type: ignore[arg-type]
                     robot_xs[idx],
@@ -671,7 +686,7 @@ def compute_sakura_command_profile(
             t = t_next
 
     return SakuraCommandSetpoint(
-        params.drop_lift_m,
+        params.carry_lift_m,
         drop_slide,
         (f_ret, f_ret, f_ret),
         robot_xs[2],
@@ -1505,7 +1520,7 @@ def render_sakura_report_markdown(summary: Mapping[str, Any]) -> str:
         f"- **Independence**: {indep}/{n} trials | **Upright Grounded**: {up_b}/{nb} bottles | "
         f"**Inside Slot (No Wood Contact)**: {in_b}/{nb} bottles",
         f"- **Control Profile**: pickup_lift={params['pickup_lift_m']*1000:.0f} mm, "
-        f"drop_lift={params['drop_lift_m']*1000:.0f} mm (~{(0.129 - params['drop_lift_m'])*1000:.0f} mm drop), "
+        f"drop_lift={params['drop_lift_m']*1000:.0f} mm (~{max(0.0, (0.129 - params['drop_lift_m'])*1000):.0f} mm drop), "
         f"transport_v={params['transport_max_speed_mps']:.2f} m/s, "
         f"transport_a={params['transport_accel_mps2']:.2f} m/s²",
         "",

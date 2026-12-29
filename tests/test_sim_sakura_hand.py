@@ -57,7 +57,7 @@ HAS_CAD_BUILD = (DEFAULT_CAD_BUILD_DIR / "inertial_params.xacro").is_file()
 def test_sakura_geometry_and_strokes_within_cad_limits() -> None:
     params = SakuraHandParams()
 
-    assert 0.0 <= params.carry_lift_m < params.drop_lift_m < params.pickup_lift_m <= SAKURA_Z_STROKE_MAX_M
+    assert 0.0 <= params.carry_lift_m < params.drop_lift_m <= params.pickup_lift_m <= SAKURA_Z_STROKE_MAX_M
     assert 0.0 <= params.carry_slide_m < params.pickup_slide_m <= SAKURA_SLIDE_STROKE_MAX_M
     assert 0.0 < params.drop_slide_m <= SAKURA_SLIDE_STROKE_MAX_M
     assert 0.0 <= params.fork_hold_m < params.fork_retract_m <= SAKURA_FORK_RETRACT_MAX_M
