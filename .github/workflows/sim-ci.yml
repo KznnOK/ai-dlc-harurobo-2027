@@ -23,6 +23,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Python 3.12 for CAD STL/Xacro export
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Export CAD STL and inertial Xacro assets for Gazebo CAD tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          pip install --quiet build123d pyyaml
+          python -m cad.export --output-dir cad/build
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -42,7 +54,7 @@ jobs:
             -w /workspace \
             -e HARUROBO_EVAL_DIR=/workspace/artifacts \
             "${IMAGE}" \
-            bash -c "set -eo pipefail && source /opt/ros/humble/setup.bash && colcon build --base-paths src && source install/setup.bash && pytest -v"
+            bash -c "set -eo pipefail && source /opt/ros/humble/setup.bash && colcon build --base-paths src && source install/setup.bash && set +e && pytest -v -s; RC=\$?; python3 -m sim.controllers.herbicide_thrower --preset current --replay-html /workspace/artifacts/herbicide_replay_current.html || true; exit \$RC"
 
       - name: Generate evaluation summary and SVG plots
         if: always()
@@ -53,6 +65,10 @@ jobs:
             --input artifacts/eval_summary.json \
             --output-dir artifacts \
             --step-summary "${GITHUB_STEP_SUMMARY}"
+          if [ -f artifacts/herbicide_throw_report.md ]; then
+            echo "" >> "${GITHUB_STEP_SUMMARY}"
+            cat artifacts/herbicide_throw_report.md >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
       - name: Upload simulation evaluation report artifacts
         if: always()
