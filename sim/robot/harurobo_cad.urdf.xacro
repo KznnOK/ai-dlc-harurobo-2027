@@ -721,18 +721,6 @@
     <origin xyz="${cad_lidar_front_x} ${cad_lidar_front_y} ${cad_lidar_front_z}" rpy="0 0 0"/>
   </joint>
 
-  <xacro:cad_sensor_link
-    name="lidar_rear_link" material="cad_sensor_lidar"
-    mass="${cad_lidar_rear_link_mass}"
-    cog_x="${cad_lidar_rear_link_cog_x}" cog_y="${cad_lidar_rear_link_cog_y}" cog_z="${cad_lidar_rear_link_cog_z}"
-    ixx="${cad_lidar_rear_link_ixx}" iyy="${cad_lidar_rear_link_iyy}" izz="${cad_lidar_rear_link_izz}"
-    ixy="${cad_lidar_rear_link_ixy}" ixz="${cad_lidar_rear_link_ixz}" iyz="${cad_lidar_rear_link_iyz}"/>
-  <joint name="base_to_lidar_rear" type="fixed">
-    <parent link="base_link"/>
-    <child link="lidar_rear_link"/>
-    <origin xyz="${cad_lidar_rear_x} ${cad_lidar_rear_y} ${cad_lidar_rear_z}" rpy="0 0 ${pi_val}"/>
-  </joint>
-
   <!-- === Gazebo Fortress plugins (compatible with existing harurobo_control nodes) === -->
   <gazebo>
     <plugin

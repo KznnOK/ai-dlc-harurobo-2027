@@ -241,17 +241,17 @@ def _build_lower_frame() -> PartItem:
     top_y = _box_from_bounds(-arm_half_w, arm_half_w, -half_len, half_len, z_top_min, z_top_max)
 
     # 4 vertical end bulkheads at the tips of the cross arms (clear of electronics bay [-90, 90]).
-    # The +X and -X bulkheads leave an open 150 mm central window (|y| <= 75 mm) for dual 2D LiDARs.
+    # The +X end uses recessed left/right corner posts (x in [196, 206], |y| in [75, 105])
+    # to give the single front 2D LiDAR (x=220 mm) an unobstructed 200 deg (+-100 deg) FOV.
     w = spec.LOWER_FRAME_WALL_THICKNESS_MM
     win_y = spec.LOWER_FRAME_LIDAR_WINDOW_HALF_Y_MM
+    fp_max = spec.LOWER_FRAME_FRONT_POST_X_MAX_MM
     end_posts = [
-        # +X left/right corner posts
-        _box_from_bounds(half_len - w, half_len, win_y, arm_half_w, z_bot_max, z_top_min),
-        _box_from_bounds(half_len - w, half_len, -arm_half_w, -win_y, z_bot_max, z_top_min),
-        # -X left/right corner posts
-        _box_from_bounds(-half_len, -half_len + w, win_y, arm_half_w, z_bot_max, z_top_min),
-        _box_from_bounds(-half_len, -half_len + w, -arm_half_w, -win_y, z_bot_max, z_top_min),
-        # +Y and -Y solid end bulkheads
+        # +X recessed left/right corner posts
+        _box_from_bounds(fp_max - w, fp_max, win_y, arm_half_w, z_bot_max, z_top_min),
+        _box_from_bounds(fp_max - w, fp_max, -arm_half_w, -win_y, z_bot_max, z_top_min),
+        # -X, +Y, and -Y solid end bulkheads
+        _box_from_bounds(-half_len, -half_len + w, -arm_half_w, arm_half_w, z_bot_max, z_top_min),
         _box_from_bounds(-arm_half_w, arm_half_w, half_len - w, half_len, z_bot_max, z_top_min),
         _box_from_bounds(-arm_half_w, arm_half_w, -half_len, -half_len + w, z_bot_max, z_top_min),
     ]
@@ -412,26 +412,22 @@ def _build_localization_sensors() -> list[PartItem]:
         )
     )
 
-    # 4. Dual 2D LiDARs (+X front & -X rear) at laser plane z = 70 mm
-    for name, link_name, pos in (
-        ("lidar_front", "lidar_front_link", spec.LIDAR_FRONT_POS_MM),
-        ("lidar_rear", "lidar_rear_link", spec.LIDAR_REAR_POS_MM),
-    ):
-        lidar_cyl = b3d.Cylinder(
-            radius=spec.LIDAR_RADIUS_MM,
-            height=spec.LIDAR_HEIGHT_MM,
-        ).move(b3d.Location(pos))
-        items.append(
-            PartItem(
-                name=name,
-                group="sensors",
-                urdf_link=link_name,
-                shape=lidar_cyl,
-                density_kg_m3=spec.DENSITY_PETG_KG_M3,
-                target_mass_kg=spec.MASS_LIDAR_KG,
-                rgba=(0.12, 0.22, 0.36, 1.0),
-            )
+    # 4. Single 2D LiDAR (+X front) at laser plane z = 70 mm (200 deg FOV)
+    lidar_cyl = b3d.Cylinder(
+        radius=spec.LIDAR_RADIUS_MM,
+        height=spec.LIDAR_HEIGHT_MM,
+    ).move(b3d.Location(spec.LIDAR_FRONT_POS_MM))
+    items.append(
+        PartItem(
+            name="lidar_front",
+            group="sensors",
+            urdf_link="lidar_front_link",
+            shape=lidar_cyl,
+            density_kg_m3=spec.DENSITY_PETG_KG_M3,
+            target_mass_kg=spec.MASS_LIDAR_KG,
+            rgba=(0.12, 0.22, 0.36, 1.0),
         )
+    )
 
     return items
 
@@ -644,10 +640,6 @@ def transform_shape_to_link_frame(
     if urdf_link == "lidar_front_link":
         x, y, z = spec.LIDAR_FRONT_POS_MM
         return shape.moved(b3d.Location((-x, -y, -z)))
-
-    if urdf_link == "lidar_rear_link":
-        x, y, z = spec.LIDAR_REAR_POS_MM
-        return shape.moved(b3d.Location((-x, -y, -z))).rotate(b3d.Axis.Z, -180.0)
 
     if urdf_link == "dice_lift_link":
         if pose.dice_lift_mm != 0.0:

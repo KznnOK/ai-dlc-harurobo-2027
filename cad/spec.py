@@ -163,20 +163,20 @@ IMU_POS_MM: tuple[float, float, float] = (-135.0, 0.0, 39.0)  # z in [34, 44] mm
 IMU_SIZE_XYZ_MM: tuple[float, float, float] = (24.0, 24.0, 10.0)
 MASS_IMU_KG: float = 0.03
 
-# 3. Dual 2D LiDARs (+X front & -X rear) at laser plane z = 70 mm (< 89 mm wood frames)
-#    Mounted inside open 150 mm sensor windows in the +/-X lower-frame bulkheads so
-#    lower-tier footprint stays 452 x 452 mm (<= 480 mm) and clears dice_lift_carriage (-231 mm).
+# 3. Single 2D LiDAR (+X front) at laser plane z = 70 mm (< 89 mm wood frames)
+#    Mounted forward at x = +220 mm (r = 18 mm -> x_max = 238 mm <= 240 mm lower-tier limit)
+#    with recessed +X corner posts so a single scanner achieves a wide 200 deg (+-100 deg) FOV.
 LIDAR_LASER_PLANE_Z_MM: float = 70.0  # Scans 89 mm official wood frames with 19 mm top margin
-LIDAR_RADIUS_MM: float = 19.0  # Ø38 mm compact 2D ToF scanner
+LIDAR_RADIUS_MM: float = 18.0  # Ø36 mm compact 2D ToF scanner
 LIDAR_HEIGHT_MM: float = 34.0  # z in [53, 87] mm (25 mm above bottom plate, 17 mm below top plate)
-LIDAR_FRONT_POS_MM: tuple[float, float, float] = (206.0, 0.0, LIDAR_LASER_PLANE_Z_MM)
-LIDAR_REAR_POS_MM: tuple[float, float, float] = (-206.0, 0.0, LIDAR_LASER_PLANE_Z_MM)
-LIDAR_FOV_HALF_DEG: float = 75.0  # Unobstructed +-75 deg (150 deg each, 300 deg combined)
-LIDAR_NUM_RAYS: int = 151  # 1 deg angular resolution
+LIDAR_FRONT_POS_MM: tuple[float, float, float] = (220.0, 0.0, LIDAR_LASER_PLANE_Z_MM)
+LIDAR_FOV_HALF_DEG: float = 100.0  # Wide 200 deg (+-100 deg) unobstructed forward FOV
+LIDAR_NUM_RAYS: int = 201  # 1 deg angular resolution
 LIDAR_MIN_RANGE_M: float = 0.08
 LIDAR_MAX_RANGE_M: float = 8.0
-LOWER_FRAME_LIDAR_WINDOW_HALF_Y_MM: float = 75.0  # Leaves 30 mm corner posts on +/-X bulkheads
-MASS_LIDAR_KG: float = 0.12  # Per 2D LiDAR unit
+LOWER_FRAME_LIDAR_WINDOW_HALF_Y_MM: float = 75.0  # Leaves 30 mm recessed corner posts on +X
+LOWER_FRAME_FRONT_POST_X_MAX_MM: float = 206.0  # Recessed behind x=220 mm LiDAR for +-100 deg FOV
+MASS_LIDAR_KG: float = 0.12  # Single 2D LiDAR unit
 
 # =============================================================================
 # Upper Tier Deck & Support Columns (z >= 110 mm)

@@ -6,13 +6,13 @@
 ## 現行資産
 - **センサベース自己位置推定 (`sim/localization/`)**:
   - `field_segments.py`: 公式 38×89 mm 木枠から 2D 壁線分マップを生成し高速レイキャスト・最近傍壁マッチングを提供
-  - `sensor_sim.py`: 直交 2 輪計測輪（Ø38 mm / 1024 PPR 量子化・スケール誤差・微小スリップ）＋IMU（バイアス・白色ノイズ）＋前後 2 台 2D LiDAR（z=70 mm・±75°・8 mm ノイズ・動的障害物込み）のプラント側シミュレータ
+  - `sensor_sim.py`: 直交 2 輪計測輪（Ø38 mm / 1024 PPR 量子化・スケール誤差・微小スリップ）＋IMU（バイアス・白色ノイズ）＋前面 1 台 2D LiDAR（z=70 mm・±100°・200° FOV・8 mm ノイズ・動的障害物込み）のプラント側シミュレータ
   - `ekf_localizer.py`: 真値を完全遮断した計測輪＋IMU デッドレコニング＋2D LiDAR 木枠スキャンマッチング IEKF（`SensorFusionLocalization`）と推定誤差評価（`LocalizationMetrics`）
 - **審判・自動採点モジュール (`sim/referee/`)**: 純 Python ルール評価基盤（`models.py`, `scorer.py`, `report.py`）＋満開宣言 ROS 2 トピック契約（`/referee/mankai_declaration`）
 - **統合自動運転・機構物理コントローラ (`sim/controllers/`)**:
   - `full_match.py`: センサベース自己位置推定デフォルト（`--localization sensor`）によるフルフィールド自律移動（サイコロ「6」変更 → 左右桜 6 本回収 → 共通ゾーン 1〜5・12 配置 → 満開宣言 480 点・違反ゼロ）＋ `--gui` 再生（完了時完全停止・長時間タイムアウト対応）
   - `herbicide_thrower.py` / `sakura_hand.py` / `dice_rotator.py`: 全 3 機構の単体物理検証済み
-- **Python CAD (`cad/`) & ロボット URDF**: `build123d` 2 段レイアウトに下段直交計測輪×2・IMU・前後 2D LiDAR（z=70 mm）を統合（452×452 mm 下段・全 16 姿勢 3D 干渉ゼロ・`harurobo_cad.urdf.xacro` 連携）
+- **Python CAD (`cad/`) & ロボット URDF**: `build123d` 2 段レイアウトに下段直交計測輪×2・IMU・前面 1 台 2D LiDAR（z=70 mm・200° FOV）を統合（下段 464×452 mm ≤ 480 mm・全 16 姿勢 3D 干渉ゼロ・`harurobo_cad.urdf.xacro` 連携）
 - **フィールド・ROS 2・CI・ドキュメント**: `sim/worlds/`, `src/harurobo_control/`, `sim-ci.yml`, `cad-ci.yml`, `docs/wsl2_gazebo_gui.md`, `docs/rules.md`, `docs/decisions.md`, `docs/memory.md`
 
 ## 運用メモ

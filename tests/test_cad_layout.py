@@ -195,7 +195,6 @@ def test_all_urdf_link_inertia_tensors_are_positive_definite(stowed_assembly) ->
         "odom_wheel_y_link",
         "imu_link",
         "lidar_front_link",
-        "lidar_rear_link",
     }
     assert set(link_mps.keys()) == expected_links
     for link_name, mp in link_mps.items():
@@ -207,9 +206,7 @@ def test_localization_sensors_placement_and_lidar_height(stowed_assembly) -> Non
     from cad import spec
 
     sensor_parts = {p.name: p for p in stowed_assembly.parts_by_group("sensors")}
-    assert {"odom_wheel_x", "odom_wheel_y", "imu_sensor", "lidar_front", "lidar_rear"} <= set(
-        sensor_parts.keys()
-    )
+    assert set(sensor_parts.keys()) == {"odom_wheel_x", "odom_wheel_y", "imu_sensor", "lidar_front"}
 
     # Measuring wheels touch floor (zmin ~ 0) and stay within 480x480 mm lower tier
     for wname in ("odom_wheel_x", "odom_wheel_y"):
@@ -218,14 +215,14 @@ def test_localization_sensors_placement_and_lidar_height(stowed_assembly) -> Non
         assert max(abs(float(bb.min.X)), abs(float(bb.max.X))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
         assert max(abs(float(bb.min.Y)), abs(float(bb.max.Y))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
 
-    # Dual 2D LiDAR laser plane z in [55, 80] mm (scans 89 mm official wood frames)
+    # Single front 2D LiDAR laser plane z in [55, 80] mm with >= 180 deg FOV
     assert 55.0 <= spec.LIDAR_LASER_PLANE_Z_MM <= 80.0
-    for lname in ("lidar_front", "lidar_rear"):
-        bb = sensor_parts[lname].shape.bounding_box()
-        z_mid = 0.5 * (float(bb.min.Z) + float(bb.max.Z))
-        assert abs(z_mid - spec.LIDAR_LASER_PLANE_Z_MM) <= 0.5
-        assert max(abs(float(bb.min.X)), abs(float(bb.max.X))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
-        assert max(abs(float(bb.min.Y)), abs(float(bb.max.Y))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
+    assert spec.LIDAR_FOV_HALF_DEG >= 90.0
+    bb = sensor_parts["lidar_front"].shape.bounding_box()
+    z_mid = 0.5 * (float(bb.min.Z) + float(bb.max.Z))
+    assert abs(z_mid - spec.LIDAR_LASER_PLANE_Z_MM) <= 0.5
+    assert max(abs(float(bb.min.X)), abs(float(bb.max.X))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
+    assert max(abs(float(bb.min.Y)), abs(float(bb.max.Y))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
 
 
 @pytest.mark.parametrize("side", ["left", "right"])

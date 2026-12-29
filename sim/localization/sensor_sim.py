@@ -120,19 +120,13 @@ class SensorSuiteSimulator:
         self._frac_ticks_x: float = 0.0
         self._frac_ticks_y: float = 0.0
 
-        # Precompute mount poses from CAD spec (meters)
+        # Precompute single front 2D LiDAR mount pose from CAD spec (meters)
         self._lidar_mounts: tuple[tuple[str, float, float, float], ...] = (
             (
                 "lidar_front",
                 cad_spec.LIDAR_FRONT_POS_MM[0] * 1e-3,
                 cad_spec.LIDAR_FRONT_POS_MM[1] * 1e-3,
                 0.0,
-            ),
-            (
-                "lidar_rear",
-                cad_spec.LIDAR_REAR_POS_MM[0] * 1e-3,
-                cad_spec.LIDAR_REAR_POS_MM[1] * 1e-3,
-                math.pi,
             ),
         )
 

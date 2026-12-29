@@ -124,6 +124,7 @@ def test_sensor_fusion_beats_dead_reckoning_on_full_match_trajectory() -> None:
 
             if step % lidar_stride == 0:
                 scans = sim_ekf.sample_lidar_scans(t, gx, gy, gyaw, dynamic_obstacles=dyn_obs)
+                assert len(scans) == 1 and scans[0].sensor_name == "lidar_front"
                 fusion.ingest_lidar_scans(scans)
 
             est = fusion.get_robot_pose()

@@ -255,9 +255,6 @@ def export_inertial_params(
         f'  <xacro:property name="cad_lidar_front_x" value="{spec.LIDAR_FRONT_POS_MM[0] * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_lidar_front_y" value="{spec.LIDAR_FRONT_POS_MM[1] * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_lidar_front_z" value="{spec.LIDAR_FRONT_POS_MM[2] * MM_TO_M:.6f}"/>',
-        f'  <xacro:property name="cad_lidar_rear_x" value="{spec.LIDAR_REAR_POS_MM[0] * MM_TO_M:.6f}"/>',
-        f'  <xacro:property name="cad_lidar_rear_y" value="{spec.LIDAR_REAR_POS_MM[1] * MM_TO_M:.6f}"/>',
-        f'  <xacro:property name="cad_lidar_rear_z" value="{spec.LIDAR_REAR_POS_MM[2] * MM_TO_M:.6f}"/>',
     ]
     for name, mp in sorted(link_mps.items()):
         if name.startswith("wheel_"):

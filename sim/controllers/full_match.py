@@ -2005,7 +2005,7 @@ def render_full_match_report_markdown(
         lines.extend(
             [
                 "",
-                "### Localization Accuracy (Measuring Wheels + IMU + Dual 2D LiDAR EKF)",
+                "### Localization Accuracy (Measuring Wheels + IMU + Single 2D LiDAR EKF)",
                 "| Metric | Mean | RMSE | Max | Target |",
                 "| --- | ---: | ---: | ---: | ---: |",
                 f"| Position Error (mm) | {lm.get('pos_mean_mm', 0.0):.2f} | {lm.get('pos_rmse_mm', 0.0):.2f} | {lm.get('pos_max_mm', 0.0):.2f} | ≤ 15.0 mm RMSE |",
@@ -2324,7 +2324,6 @@ def run_full_match(
                 }
                 pub_mankai = ctrl_node.create_publisher(Bool, MANKAI_DECLARATION_TOPIC, 10)
                 pub_lidar_front = ctrl_node.create_publisher(LaserScan, "/sensors/lidar_front/scan", 10)
-                pub_lidar_rear = ctrl_node.create_publisher(LaserScan, "/sensors/lidar_rear/scan", 10)
 
                 def _on_mankai_msg(msg: Bool) -> None:
                     nonlocal mankai_topic_received, mankai_declared_time_s
@@ -2421,8 +2420,6 @@ def run_full_match(
                             for sc in cur_scans:
                                 if sc.sensor_name == "lidar_front":
                                     pub_lidar_front.publish(_lidar_scan_to_ros_msg(sc, "lidar_front_link"))
-                                elif sc.sensor_name == "lidar_rear":
-                                    pub_lidar_rear.publish(_lidar_scan_to_ros_msg(sc, "lidar_rear_link"))
 
                         if cmd.declare_mankai:
                             pub_mankai.publish(Bool(data=True))
