@@ -252,7 +252,7 @@ def build_sakura_drop_plan() -> tuple[SakuraDropSlot, ...]:
       * Zone 12 (Y in [6.500, 6.962]): fork 2 (+0.082) -> robot_y = 6.568, bottle_y = 6.650
     """
     return (
-        SakuraDropSlot(1, "left", 1, 1.231, -0.5 * math.pi, 1.231),
+        SakuraDropSlot(1, "left", 1, 1.290, -0.5 * math.pi, 1.290),
         SakuraDropSlot(2, "left", 0, 1.649, -0.5 * math.pi, 1.731),
         SakuraDropSlot(3, "left", 2, 2.313, -0.5 * math.pi, 2.231),
         SakuraDropSlot(4, "right", 1, 2.650, 0.5 * math.pi, 2.650),
@@ -634,7 +634,7 @@ def build_full_match_plan(
 
     # --- Phase 1: Exit Start Zone & approach Dice Zone standoff ---
     add_move("exit_start_to_dice", 2.100, 0.388, vu, au, settle=0.10)
-    add_move("exit_start_to_dice", 2.100, 0.450, vu, au, settle=0.05)
+    add_move("exit_start_to_dice", 2.100, 0.650, vu, au, settle=0.05)
     add_turn("exit_start_to_dice", dice_plan.robot_yaw_rad, wu, alphau, settle=0.15)
     add_move(
         "exit_start_to_dice",

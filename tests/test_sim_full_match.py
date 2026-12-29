@@ -132,6 +132,32 @@ def test_full_match_plan_timeline_and_setpoints() -> None:
     assert sp_end.sakura_left.forks_m == pytest.approx((0.045, 0.045, 0.045))
     assert sp_end.sakura_right.forks_m == pytest.approx((0.045, 0.045, 0.045))
 
+    # Verify nominal trajectory AABB has zero outer-frame, opponent-court, or size violations
+    from sim.controllers.full_match import build_referee_snapshots
+    from sim.referee.models import RefereeConfig
+    from sim.referee.scorer import evaluate_run
+
+    sample_frames = []
+    t_s = 0.0
+    while t_s <= plan.total_duration_s:
+        sp = sample_full_match_setpoint(t_s, plan, params)
+        sample_frames.append(
+            RecordedFrame(
+                sim_time=t_s,
+                phase=sp.phase,
+                robot=ObjectPose(t_s, "harurobo_cad", sp.robot_ref_x_m, sp.robot_ref_y_m, 0.0, 0.0, 0.0, sp.robot_ref_yaw_rad),
+                dice=None,
+                sakura_poses={},
+                weed_poses={},
+                slide_left_m=sp.sakura_left.slide_m,
+                slide_right_m=sp.sakura_right.slide_m,
+                mankai_declared=False,
+            )
+        )
+        t_s += 0.10
+    ref_check = evaluate_run(build_referee_snapshots(sample_frames), RefereeConfig(team="red"))
+    assert ref_check.passed, f"Nominal trajectory violated Referee bounds: {ref_check.violations}"
+
 
 def test_localization_interface_and_omni_controller() -> None:
     loc = GroundTruthLocalization()
