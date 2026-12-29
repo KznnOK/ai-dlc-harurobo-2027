@@ -92,6 +92,17 @@ from sim.controllers.sakura_hand import (
 )
 from sim.eval.objects_runner import ObjectPose, PoseVStreamParser
 from sim.eval.world_runner import build_gazebo_env, find_fatal_log_errors
+from sim.localization import (
+    CircleObstacle2D,
+    EkfLocalizerConfig,
+    EstimatedPose2D,
+    LidarScan2D,
+    LocalizationMetrics,
+    SensorFusionLocalization,
+    SensorNoiseConfig,
+    SensorSuiteSimulator,
+    compute_localization_metrics,
+)
 from sim.referee.models import (
     MANKAI_DECLARATION_TOPIC,
     BottleState,
@@ -277,7 +288,7 @@ class RobotPose2D:
 class LocalizationSource(Protocol):
     """Abstract robot pose provider decoupled from navigation and task control."""
 
-    def get_robot_pose(self) -> RobotPose2D | None:
+    def get_robot_pose(self) -> RobotPose2D | EstimatedPose2D | None:
         """Return latest estimated robot 2D pose, or None if not yet available."""
         ...
 
@@ -364,6 +375,12 @@ class FullMatchParams:
     """Parameters governing the full-field Phase A autonomous match sequence."""
 
     dice_scenario: str = "face6_minus_y_plus90"
+    localization_mode: Literal["sensor", "ground_truth"] = "sensor"
+    sensor_noise: SensorNoiseConfig = SensorNoiseConfig()
+    ekf_config: EkfLocalizerConfig = EkfLocalizerConfig()
+    lidar_scan_period_s: float = 0.08
+    max_pos_rmse_mm: float = 15.0
+    max_yaw_rmse_deg: float = 1.5
     dice_params: DiceRotatorParams = DiceRotatorParams()
     sakura_params: SakuraHandParams = SakuraHandParams()
     omni_params: OmniControllerParams = OmniControllerParams()
@@ -1456,6 +1473,10 @@ def generate_full_match_world_sdf(
       filename="ignition-gazebo-scene-broadcaster-system"
       name="ignition::gazebo::systems::SceneBroadcaster">
     </plugin>
+    <plugin
+      filename="ignition-gazebo-imu-system"
+      name="ignition::gazebo::systems::Imu">
+    </plugin>
 
     <gui fullscreen="0">
       <plugin filename="GzScene3D" name="3D View">
@@ -1613,6 +1634,8 @@ class FullMatchReport:
     phase_timeline: tuple[PhaseTimingEntry, ...]
     sakura_bottles: tuple[SakuraBottleSummary, ...]
     referee_dict: dict[str, Any]
+    localization_mode: str = "sensor"
+    localization_metrics: dict[str, Any] = ()  # type: ignore[assignment]
 
 
 def _robot_world_aabb(
@@ -1753,6 +1776,10 @@ def evaluate_full_match_telemetry(
     timed_out: bool,
     fatal_errors: Sequence[str],
     referee_config: RefereeConfig | None = None,
+    localization_mode: str = "sensor",
+    localization_metrics: LocalizationMetrics | None = None,
+    max_pos_rmse_mm: float = 15.0,
+    max_yaw_rmse_deg: float = 1.5,
 ) -> tuple[FullMatchReport, RefereeResult | None]:
     """Evaluate recorded full-match telemetry via `sim/referee/` and build structured report."""
     expected_score = (
@@ -1762,6 +1789,11 @@ def evaluate_full_match_telemetry(
         + SCORE_GOBUZAKI_BONUS
         + SCORE_MANKAI_BONUS
     )  # 480 pts
+    loc_metrics_dict = (
+        asdict(localization_metrics)
+        if localization_metrics is not None
+        else asdict(LocalizationMetrics(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0))
+    )
 
     failures: list[str] = []
     if timed_out:
@@ -1801,6 +1833,8 @@ def evaluate_full_match_telemetry(
             phase_timeline=(),
             sakura_bottles=(),
             referee_dict={},
+            localization_mode=localization_mode,
+            localization_metrics=loc_metrics_dict,
         )
         return (empty_report, None)
 
@@ -1885,6 +1919,17 @@ def evaluate_full_match_telemetry(
         )
     if ref_result.total_score != expected_score:
         failures.append(f"Expected score {expected_score} pts, got {ref_result.total_score} pts")
+    if localization_mode == "sensor" and localization_metrics is not None and localization_metrics.sample_count > 0:
+        if localization_metrics.pos_rmse_mm > max_pos_rmse_mm:
+            failures.append(
+                f"Localization position RMSE {localization_metrics.pos_rmse_mm:.2f} mm > "
+                f"{max_pos_rmse_mm:.1f} mm limit"
+            )
+        if localization_metrics.yaw_rmse_deg > max_yaw_rmse_deg:
+            failures.append(
+                f"Localization yaw RMSE {localization_metrics.yaw_rmse_deg:.3f} deg > "
+                f"{max_yaw_rmse_deg:.2f} deg limit"
+            )
 
     passed = len(failures) == 0
 
@@ -1920,6 +1965,8 @@ def evaluate_full_match_telemetry(
         phase_timeline=timeline,
         sakura_bottles=tuple(sakura_summaries),
         referee_dict=ref_result.to_dict(),
+        localization_mode=localization_mode,
+        localization_metrics=loc_metrics_dict,
     )
     return (report, ref_result)
 
@@ -1928,7 +1975,7 @@ def render_full_match_report_markdown(
     report: FullMatchReport,
     ref_result: RefereeResult | None = None,
 ) -> str:
-    """Render concise Markdown summary with score, timeline, and bottle diagnostics."""
+    """Render concise Markdown summary with score, localization accuracy, timeline, and bottles."""
     status = "PASS" if report.passed else "FAIL"
     zones_str = ", ".join(str(z) for z in report.sakura_placed_zones) or "none"
     mankai_time = (
@@ -1936,11 +1983,13 @@ def render_full_match_report_markdown(
         if report.mankai_declared_time_s is not None
         else "N/A"
     )
+    lm = report.localization_metrics or {}
     lines = [
-        "## Full-Field Phase A Autonomous Match Report",
+        "## Full-Field Autonomous Match Report (Sensor-Based Localization)",
         "",
         f"- **Result**: `{status}` | **Total Score**: **{report.total_score} / {report.expected_score} pts** | "
         f"**Match Duration**: `{report.match_duration_s:.2f} s`",
+        f"- **Localization Mode**: `{report.localization_mode}` (ground truth strictly isolated from controller)",
         f"- **Dice**: `{report.dice_scenario}` ({report.initial_dice_face} -> {report.final_dice_face}, "
         f"tilt `{report.dice_final_tilt_deg:.2f}°`, score `+{report.scores.get('dice_change', 0)} pt`)",
         f"- **Sakura Placement**: `{report.sakura_placed_count}/6` (zones: `{zones_str}`, "
@@ -1951,11 +2000,27 @@ def render_full_match_report_markdown(
         f"accepted=`{report.mankai_declared}` at `{mankai_time}`",
         f"- **Violations**: `{report.violation_count}` (`{', '.join(report.violation_codes) or 'none'}`) | "
         f"**Own Weeds Grounded**: `{report.own_weeds_grounded_count}/3`",
-        "",
-        "### Phase Timeline",
-        "| Phase | Start (s) | End (s) | Duration (s) |",
-        "| --- | ---: | ---: | ---: |",
     ]
+    if lm.get("sample_count", 0) > 0:
+        lines.extend(
+            [
+                "",
+                "### Localization Accuracy (Measuring Wheels + IMU + Dual 2D LiDAR EKF)",
+                "| Metric | Mean | RMSE | Max | Target |",
+                "| --- | ---: | ---: | ---: | ---: |",
+                f"| Position Error (mm) | {lm.get('pos_mean_mm', 0.0):.2f} | {lm.get('pos_rmse_mm', 0.0):.2f} | {lm.get('pos_max_mm', 0.0):.2f} | ≤ 15.0 mm RMSE |",
+                f"| Yaw Error (deg) | {lm.get('yaw_mean_deg', 0.0):.3f} | {lm.get('yaw_rmse_deg', 0.0):.3f} | {lm.get('yaw_max_deg', 0.0):.3f} | ≤ 1.50° RMSE |",
+                f"- **LiDAR Scan-to-Map Updates**: `{lm.get('lidar_update_count', 0)}` scans across `{lm.get('sample_count', 0)}` evaluated frames",
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            "### Phase Timeline",
+            "| Phase | Start (s) | End (s) | Duration (s) |",
+            "| --- | ---: | ---: | ---: |",
+        ]
+    )
     for entry in report.phase_timeline:
         lines.append(
             f"| `{entry.phase}` | {entry.start_s:.2f} | {entry.end_s:.2f} | {entry.duration_s:.2f} |"
@@ -2019,27 +2084,60 @@ def _terminate_process(proc: subprocess.Popen[str] | None) -> None:
         proc.wait(timeout=3.0)
 
 
+def _publish_zero_velocity(pub_vel: Any, *, count: int = 15, dt: float = 0.02) -> None:
+    """Publish repeated zero Twist commands so Gazebo VelocityControl halts reliably."""
+    from geometry_msgs.msg import Twist
+
+    zero = Twist()
+    for _ in range(count):
+        pub_vel.publish(zero)
+        time.sleep(dt)
+
+
+def _lidar_scan_to_ros_msg(scan: LidarScan2D, frame_id: str) -> Any:
+    """Convert `LidarScan2D` to a ROS 2 `sensor_msgs/msg/LaserScan` message."""
+    from sensor_msgs.msg import LaserScan
+
+    msg = LaserScan()
+    msg.header.frame_id = frame_id
+    msg.angle_min = float(scan.angle_min_rad)
+    msg.angle_max = float(
+        scan.angle_min_rad + max(0, len(scan.ranges_m) - 1) * scan.angle_increment_rad
+    )
+    msg.angle_increment = float(scan.angle_increment_rad)
+    msg.range_min = float(scan.min_range_m)
+    msg.range_max = float(scan.max_range_m)
+    msg.ranges = [float(r) for r in scan.ranges_m]
+    return msg
+
+
 def run_full_match(
     params: FullMatchParams | None = None,
     *,
     dice_initial_rpy: tuple[float, float, float] | None = None,
     cad_build_dir: Path = DEFAULT_CAD_BUILD_DIR,
-    timeout_sec: float = 260.0,
+    timeout_sec: float | None = None,
     base_env: Mapping[str, str] | None = None,
     gui: bool = False,
     hold_gui: bool = True,
     real_time_factor: float = 1.0,
     output_dir: Path | None = None,
 ) -> tuple[FullMatchReport, RefereeResult | None]:
-    """Run the full-field Phase A autonomous match in Gazebo Fortress (headless or GUI)."""
+    """Run the full-field autonomous match in Gazebo Fortress (sensor-based by default)."""
     if shutil.which("ign") is None:
         raise RuntimeError("Gazebo Fortress (`ign`) is not installed in this environment")
 
     import rclpy
     from geometry_msgs.msg import Twist
+    from sensor_msgs.msg import LaserScan
     from std_msgs.msg import Bool, Float64
 
     cfg = params or FullMatchParams()
+    effective_timeout = (
+        timeout_sec
+        if timeout_sec is not None
+        else (1800.0 if gui else 260.0)
+    )
     plan = build_full_match_plan(cfg, dice_initial_rpy=dice_initial_rpy)
     robot_sdf = build_full_match_cad_robot_sdf(
         cfg,
@@ -2064,7 +2162,26 @@ def run_full_match(
         env["ROS_DOMAIN_ID"] = str(domain_id)
         os.environ["ROS_DOMAIN_ID"] = str(domain_id)
 
-        localization = GroundTruthLocalization()
+        # Strict localization separation:
+        # In "sensor" mode, the controller ONLY receives SensorFusionLocalization output
+        # (measuring wheels + IMU + dual 2D LiDAR EKF). Ground truth is strictly confined
+        # to the plant sensor simulator, Referee scoring, and post-hoc error evaluation.
+        sensor_loc: SensorFusionLocalization | None = None
+        gt_loc: GroundTruthLocalization | None = None
+        sensor_sim: SensorSuiteSimulator | None = None
+        if cfg.localization_mode == "sensor":
+            sensor_loc = SensorFusionLocalization(
+                RED_SPAWN_XY[0],
+                RED_SPAWN_XY[1],
+                0.0,
+                config=cfg.ekf_config,
+            )
+            sensor_sim = SensorSuiteSimulator(cfg.sensor_noise)
+            localization: LocalizationSource = sensor_loc
+        else:
+            gt_loc = GroundTruthLocalization()
+            localization = gt_loc
+
         lock = threading.Lock()
         stop_event = threading.Event()
         sim_time_reached = 0.0
@@ -2072,6 +2189,8 @@ def run_full_match(
         latest_dice: ObjectPose | None = None
         latest_sakura: dict[str, ObjectPose] = {}
         latest_weeds: dict[str, ObjectPose] = {}
+        latest_scans: tuple[LidarScan2D, ...] = ()
+        last_lidar_t = -1.0
 
         sakura_set = set(SAKURA_TARGET_BOTTLE_NAMES)
         weed_set = set(WEED_BOTTLE_NAMES)
@@ -2093,6 +2212,8 @@ def run_full_match(
             gz_cmd.insert(2, "-s")
 
         recorded_frames: list[RecordedFrame] = []
+        est_eval_poses: list[tuple[float, float, float]] = []
+        gt_eval_poses: list[tuple[float, float, float]] = []
         mankai_topic_published = False
         mankai_topic_received = False
         mankai_declared_time_s: float | None = None
@@ -2125,7 +2246,7 @@ def run_full_match(
             )
 
             def _pose_reader() -> None:
-                nonlocal sim_time_reached, latest_robot, latest_dice
+                nonlocal sim_time_reached, latest_robot, latest_dice, latest_scans, last_lidar_t
                 parser = PoseVStreamParser()
                 assert pose_proc.stdout is not None
                 for raw_line in pose_proc.stdout:
@@ -2137,9 +2258,6 @@ def run_full_match(
                     with lock:
                         if frame.sim_time > sim_time_reached:
                             sim_time_reached = frame.sim_time
-                        if ROBOT_MODEL_NAME in frame.poses:
-                            latest_robot = frame.poses[ROBOT_MODEL_NAME]
-                            localization.update_from_object_pose(latest_robot)
                         if DICE_MODEL_NAME in frame.poses:
                             latest_dice = frame.poses[DICE_MODEL_NAME]
                         for sname in sakura_set:
@@ -2148,6 +2266,38 @@ def run_full_match(
                         for wname in weed_set:
                             if wname in frame.poses:
                                 latest_weeds[wname] = frame.poses[wname]
+                        if ROBOT_MODEL_NAME in frame.poses:
+                            latest_robot = frame.poses[ROBOT_MODEL_NAME]
+                            if gt_loc is not None:
+                                gt_loc.update_from_object_pose(latest_robot)
+                            elif sensor_sim is not None and sensor_loc is not None:
+                                odom_imu = sensor_sim.sample_odom_and_imu(
+                                    latest_robot.sim_time,
+                                    latest_robot.x,
+                                    latest_robot.y,
+                                    latest_robot.yaw,
+                                )
+                                if odom_imu is not None:
+                                    sensor_loc.ingest_odom_and_imu(odom_imu[0], odom_imu[1])
+                                if (latest_robot.sim_time - last_lidar_t) >= cfg.lidar_scan_period_s:
+                                    last_lidar_t = latest_robot.sim_time
+                                    dyn_obs: list[CircleObstacle2D] = []
+                                    if latest_dice is not None and latest_dice.z < 0.14:
+                                        dyn_obs.append(CircleObstacle2D(latest_dice.x, latest_dice.y, 0.085))
+                                    for bp in latest_sakura.values():
+                                        if bp.z < 0.06:
+                                            dyn_obs.append(CircleObstacle2D(bp.x, bp.y, SAKURA_BODY_R_M))
+                                    for wp in latest_weeds.values():
+                                        dyn_obs.append(CircleObstacle2D(wp.x, wp.y, 0.041))
+                                    scans = sensor_sim.sample_lidar_scans(
+                                        latest_robot.sim_time,
+                                        latest_robot.x,
+                                        latest_robot.y,
+                                        latest_robot.yaw,
+                                        dynamic_obstacles=dyn_obs,
+                                    )
+                                    latest_scans = scans
+                                    sensor_loc.ingest_lidar_scans(scans)
 
             pose_thread = threading.Thread(target=_pose_reader, daemon=True)
             pose_thread.start()
@@ -2155,8 +2305,10 @@ def run_full_match(
             rclpy_inited = False
             ctrl_node = None
             referee_node = None
+            pub_vel = None
             sim_t0: float | None = None
             last_record_t = -1.0
+            last_scan_pub_t = -1.0
 
             try:
                 if not rclpy.ok():
@@ -2171,6 +2323,8 @@ def run_full_match(
                     for jn, topic in ALL_MATCH_JOINT_CMD_TOPICS.items()
                 }
                 pub_mankai = ctrl_node.create_publisher(Bool, MANKAI_DECLARATION_TOPIC, 10)
+                pub_lidar_front = ctrl_node.create_publisher(LaserScan, "/sensors/lidar_front/scan", 10)
+                pub_lidar_rear = ctrl_node.create_publisher(LaserScan, "/sensors/lidar_rear/scan", 10)
 
                 def _on_mankai_msg(msg: Bool) -> None:
                     nonlocal mankai_topic_received, mankai_declared_time_s
@@ -2185,17 +2339,19 @@ def run_full_match(
                     Bool, MANKAI_DECLARATION_TOPIC, _on_mankai_msg, 10
                 )
 
-                deadline = time.monotonic() + timeout_sec
+                deadline = time.monotonic() + effective_timeout
                 while True:
                     if gz_proc.poll() is not None:
                         break
                     if time.monotonic() >= deadline:
                         timed_out = True
+                        _publish_zero_velocity(pub_vel)
                         break
 
                     rclpy.spin_once(referee_node, timeout_sec=0.0)
                     rclpy.spin_once(ctrl_node, timeout_sec=0.0)
 
+                    # Robot controller ONLY queries `localization.get_robot_pose()` (no ground truth)
                     robot_pose_2d = localization.get_robot_pose()
                     with lock:
                         cur_sim_t = sim_time_reached
@@ -2203,6 +2359,7 @@ def run_full_match(
                         cur_dice_obj = latest_dice
                         cur_sakura_copy = dict(latest_sakura)
                         cur_weeds_copy = dict(latest_weeds)
+                        cur_scans = latest_scans
 
                     has_telemetry = (
                         robot_pose_2d is not None
@@ -2259,14 +2416,24 @@ def run_full_match(
                         for jn, val in joint_targets.items():
                             pub_joints[jn].publish(Float64(data=val))
 
+                        if cur_scans and (elapsed_sim - last_scan_pub_t) >= cfg.lidar_scan_period_s:
+                            last_scan_pub_t = elapsed_sim
+                            for sc in cur_scans:
+                                if sc.sensor_name == "lidar_front":
+                                    pub_lidar_front.publish(_lidar_scan_to_ros_msg(sc, "lidar_front_link"))
+                                elif sc.sensor_name == "lidar_rear":
+                                    pub_lidar_rear.publish(_lidar_scan_to_ros_msg(sc, "lidar_rear_link"))
+
                         if cmd.declare_mankai:
                             pub_mankai.publish(Bool(data=True))
                             mankai_topic_published = True
                             rclpy.spin_once(referee_node, timeout_sec=0.0)
 
-                        # Record Referee evaluation frames at ~10 Hz (and always on final frame)
+                        # Record Referee & localization evaluation frames at ~10 Hz
                         if (elapsed_sim - last_record_t) >= 0.10 or cmd.done:
                             last_record_t = elapsed_sim
+                            est_eval_poses.append((robot_pose_2d.x, robot_pose_2d.y, robot_pose_2d.yaw))
+                            gt_eval_poses.append((cur_robot_obj.x, cur_robot_obj.y, cur_robot_obj.yaw))
                             recorded_frames.append(
                                 RecordedFrame(
                                     sim_time=elapsed_sim,
@@ -2282,21 +2449,30 @@ def run_full_match(
                             )
 
                         if cmd.done:
-                            pub_vel.publish(Twist())
+                            _publish_zero_velocity(pub_vel)
                             break
 
                     time.sleep(0.01)
 
+                # Ensure robot is completely stopped while holding GUI open after goal completion
                 if gui and hold_gui and gz_proc.poll() is None:
                     print(
-                        "\n[GUI] Match sequence finished. Close the Gazebo window or press Ctrl+C to exit."
+                        "\n[GUI] Goal achieved & robot stopped. Close the Gazebo window or press Ctrl+C to exit."
                     )
+                    zero_tw = Twist()
                     try:
-                        gz_proc.wait()
+                        while gz_proc.poll() is None:
+                            pub_vel.publish(zero_tw)
+                            time.sleep(0.20)
                     except KeyboardInterrupt:
                         pass
             finally:
                 stop_event.set()
+                if pub_vel is not None:
+                    try:
+                        _publish_zero_velocity(pub_vel, count=5, dt=0.01)
+                    except Exception:
+                        pass
                 if ctrl_node is not None:
                     ctrl_node.destroy_node()
                 if referee_node is not None:
@@ -2311,6 +2487,12 @@ def run_full_match(
                 gazebo_output = gz_log.read()
 
     fatal_errors = tuple(find_fatal_log_errors(gazebo_output))
+    lidar_updates = sensor_loc.lidar_update_count if sensor_loc is not None else 0
+    loc_metrics = compute_localization_metrics(
+        est_eval_poses,
+        gt_eval_poses,
+        lidar_update_count=lidar_updates,
+    )
     report, ref_result = evaluate_full_match_telemetry(
         dice_scenario=cfg.dice_scenario,
         frames=recorded_frames,
@@ -2319,6 +2501,10 @@ def run_full_match(
         mankai_declared_time_s=mankai_declared_time_s,
         timed_out=timed_out,
         fatal_errors=fatal_errors,
+        localization_mode=cfg.localization_mode,
+        localization_metrics=loc_metrics,
+        max_pos_rmse_mm=cfg.max_pos_rmse_mm,
+        max_yaw_rmse_deg=cfg.max_yaw_rmse_deg,
     )
     if output_dir is not None:
         write_full_match_reports(report, ref_result, output_dir)
@@ -2328,8 +2514,8 @@ def run_full_match(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Run the SAKURA AVENUE full-field Phase A autonomous match in Gazebo Fortress "
-            "(headless CI or real-time GUI with --gui)."
+            "Run the SAKURA AVENUE full-field autonomous match in Gazebo Fortress "
+            "(sensor-based EKF+LiDAR localization by default; supports --gui)."
         )
     )
     parser.add_argument(
@@ -2337,6 +2523,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="face6_minus_y_plus90",
         choices=list(STANDARD_DICE_SCENARIOS.keys()),
         help="Initial 150 mm dice orientation scenario (default: face6_minus_y_plus90)",
+    )
+    parser.add_argument(
+        "--localization",
+        default="sensor",
+        choices=("sensor", "ground_truth"),
+        help="Localization mode for robot controller (default: sensor)",
     )
     parser.add_argument(
         "--gui",
@@ -2357,8 +2549,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--timeout-sec",
         type=float,
-        default=260.0,
-        help="Wall-clock timeout in seconds (default: 260.0)",
+        default=None,
+        help="Wall-clock timeout in seconds (default: 1800s for --gui, 260s headless)",
     )
     parser.add_argument(
         "--cad-build-dir",
@@ -2374,7 +2566,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    params = FullMatchParams(dice_scenario=args.dice_scenario)
+    params = FullMatchParams(
+        dice_scenario=args.dice_scenario,
+        localization_mode=args.localization,
+    )
     report, ref_result = run_full_match(
         params,
         cad_build_dir=args.cad_build_dir,

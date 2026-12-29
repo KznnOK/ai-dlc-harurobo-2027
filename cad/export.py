@@ -243,6 +243,21 @@ def export_inertial_params(
         f'  <xacro:property name="cad_dice_camera_y" value="{spec.DICE_CAMERA_Y_MM * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_dice_camera_z" value="{spec.DICE_CAMERA_Z_MM * MM_TO_M:.6f}"/>',
         f'  <xacro:property name="cad_dice_camera_pitch_rad" value="{math.radians(spec.DICE_CAMERA_PITCH_DOWN_DEG):.6f}"/>',
+        f'  <xacro:property name="cad_odom_wheel_x_x" value="{spec.ODOM_WHEEL_X_POS_MM[0] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_odom_wheel_x_y" value="{spec.ODOM_WHEEL_X_POS_MM[1] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_odom_wheel_x_z" value="{spec.ODOM_WHEEL_X_POS_MM[2] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_odom_wheel_y_x" value="{spec.ODOM_WHEEL_Y_POS_MM[0] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_odom_wheel_y_y" value="{spec.ODOM_WHEEL_Y_POS_MM[1] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_odom_wheel_y_z" value="{spec.ODOM_WHEEL_Y_POS_MM[2] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_imu_x" value="{spec.IMU_POS_MM[0] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_imu_y" value="{spec.IMU_POS_MM[1] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_imu_z" value="{spec.IMU_POS_MM[2] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_lidar_front_x" value="{spec.LIDAR_FRONT_POS_MM[0] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_lidar_front_y" value="{spec.LIDAR_FRONT_POS_MM[1] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_lidar_front_z" value="{spec.LIDAR_FRONT_POS_MM[2] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_lidar_rear_x" value="{spec.LIDAR_REAR_POS_MM[0] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_lidar_rear_y" value="{spec.LIDAR_REAR_POS_MM[1] * MM_TO_M:.6f}"/>',
+        f'  <xacro:property name="cad_lidar_rear_z" value="{spec.LIDAR_REAR_POS_MM[2] * MM_TO_M:.6f}"/>',
     ]
     for name, mp in sorted(link_mps.items()):
         if name.startswith("wheel_"):

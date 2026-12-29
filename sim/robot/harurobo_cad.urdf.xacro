@@ -627,6 +627,112 @@
   <xacro:cad_omni_wheel name="wheel_rl" x="${-wheel_xy}" y="${wheel_xy}"  yaw_rad="${pi_val * 0.75}"/>
   <xacro:cad_omni_wheel name="wheel_rr" x="${-wheel_xy}" y="${-wheel_xy}" yaw_rad="${-pi_val * 0.75}"/>
 
+  <!-- === Lower-Tier Localization Sensors (Orthogonal Measuring Wheels, IMU, Dual 2D LiDAR) === -->
+  <material name="cad_sensor_odom">
+    <color rgba="0.95 0.72 0.12 1.0"/>
+  </material>
+  <material name="cad_sensor_lidar">
+    <color rgba="0.12 0.22 0.36 1.0"/>
+  </material>
+  <material name="cad_sensor_imu">
+    <color rgba="0.18 0.78 0.90 1.0"/>
+  </material>
+
+  <!-- Visual-only helper macro for lower-tier sensor pods (collision handled by chassis/wheels) -->
+  <xacro:macro name="cad_sensor_link" params="name material mass cog_x cog_y cog_z ixx iyy izz ixy ixz iyz">
+    <link name="${name}">
+      <inertial>
+        <origin xyz="${cog_x} ${cog_y} ${cog_z}" rpy="0 0 0"/>
+        <mass value="${mass}"/>
+        <inertia ixx="${ixx}" ixy="${ixy}" ixz="${ixz}" iyy="${iyy}" iyz="${iyz}" izz="${izz}"/>
+      </inertial>
+      <visual name="${name}_visual">
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="file://${cad_dir}/meshes/${name}.stl"/>
+        </geometry>
+        <material name="${material}"/>
+      </visual>
+    </link>
+  </xacro:macro>
+
+  <xacro:cad_sensor_link
+    name="odom_wheel_x_link" material="cad_sensor_odom"
+    mass="${cad_odom_wheel_x_link_mass}"
+    cog_x="${cad_odom_wheel_x_link_cog_x}" cog_y="${cad_odom_wheel_x_link_cog_y}" cog_z="${cad_odom_wheel_x_link_cog_z}"
+    ixx="${cad_odom_wheel_x_link_ixx}" iyy="${cad_odom_wheel_x_link_iyy}" izz="${cad_odom_wheel_x_link_izz}"
+    ixy="${cad_odom_wheel_x_link_ixy}" ixz="${cad_odom_wheel_x_link_ixz}" iyz="${cad_odom_wheel_x_link_iyz}"/>
+  <joint name="base_to_odom_wheel_x" type="fixed">
+    <parent link="base_link"/>
+    <child link="odom_wheel_x_link"/>
+    <origin xyz="${cad_odom_wheel_x_x} ${cad_odom_wheel_x_y} ${cad_odom_wheel_x_z}" rpy="0 0 0"/>
+  </joint>
+
+  <xacro:cad_sensor_link
+    name="odom_wheel_y_link" material="cad_sensor_odom"
+    mass="${cad_odom_wheel_y_link_mass}"
+    cog_x="${cad_odom_wheel_y_link_cog_x}" cog_y="${cad_odom_wheel_y_link_cog_y}" cog_z="${cad_odom_wheel_y_link_cog_z}"
+    ixx="${cad_odom_wheel_y_link_ixx}" iyy="${cad_odom_wheel_y_link_iyy}" izz="${cad_odom_wheel_y_link_izz}"
+    ixy="${cad_odom_wheel_y_link_ixy}" ixz="${cad_odom_wheel_y_link_ixz}" iyz="${cad_odom_wheel_y_link_iyz}"/>
+  <joint name="base_to_odom_wheel_y" type="fixed">
+    <parent link="base_link"/>
+    <child link="odom_wheel_y_link"/>
+    <origin xyz="${cad_odom_wheel_y_x} ${cad_odom_wheel_y_y} ${cad_odom_wheel_y_z}" rpy="0 0 0"/>
+  </joint>
+
+  <xacro:cad_sensor_link
+    name="imu_link" material="cad_sensor_imu"
+    mass="${cad_imu_link_mass}"
+    cog_x="${cad_imu_link_cog_x}" cog_y="${cad_imu_link_cog_y}" cog_z="${cad_imu_link_cog_z}"
+    ixx="${cad_imu_link_ixx}" iyy="${cad_imu_link_iyy}" izz="${cad_imu_link_izz}"
+    ixy="${cad_imu_link_ixy}" ixz="${cad_imu_link_ixz}" iyz="${cad_imu_link_iyz}"/>
+  <joint name="base_to_imu" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="${cad_imu_x} ${cad_imu_y} ${cad_imu_z}" rpy="0 0 0"/>
+  </joint>
+  <gazebo reference="imu_link">
+    <sensor name="imu_sensor" type="imu">
+      <always_on>true</always_on>
+      <update_rate>100</update_rate>
+      <topic>/model/harurobo/imu</topic>
+      <imu>
+        <angular_velocity>
+          <z>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>0.004</stddev>
+            </noise>
+          </z>
+        </angular_velocity>
+      </imu>
+    </sensor>
+  </gazebo>
+
+  <xacro:cad_sensor_link
+    name="lidar_front_link" material="cad_sensor_lidar"
+    mass="${cad_lidar_front_link_mass}"
+    cog_x="${cad_lidar_front_link_cog_x}" cog_y="${cad_lidar_front_link_cog_y}" cog_z="${cad_lidar_front_link_cog_z}"
+    ixx="${cad_lidar_front_link_ixx}" iyy="${cad_lidar_front_link_iyy}" izz="${cad_lidar_front_link_izz}"
+    ixy="${cad_lidar_front_link_ixy}" ixz="${cad_lidar_front_link_ixz}" iyz="${cad_lidar_front_link_iyz}"/>
+  <joint name="base_to_lidar_front" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_front_link"/>
+    <origin xyz="${cad_lidar_front_x} ${cad_lidar_front_y} ${cad_lidar_front_z}" rpy="0 0 0"/>
+  </joint>
+
+  <xacro:cad_sensor_link
+    name="lidar_rear_link" material="cad_sensor_lidar"
+    mass="${cad_lidar_rear_link_mass}"
+    cog_x="${cad_lidar_rear_link_cog_x}" cog_y="${cad_lidar_rear_link_cog_y}" cog_z="${cad_lidar_rear_link_cog_z}"
+    ixx="${cad_lidar_rear_link_ixx}" iyy="${cad_lidar_rear_link_iyy}" izz="${cad_lidar_rear_link_izz}"
+    ixy="${cad_lidar_rear_link_ixy}" ixz="${cad_lidar_rear_link_ixz}" iyz="${cad_lidar_rear_link_iyz}"/>
+  <joint name="base_to_lidar_rear" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_rear_link"/>
+    <origin xyz="${cad_lidar_rear_x} ${cad_lidar_rear_y} ${cad_lidar_rear_z}" rpy="0 0 ${pi_val}"/>
+  </joint>
+
   <!-- === Gazebo Fortress plugins (compatible with existing harurobo_control nodes) === -->
   <gazebo>
     <plugin

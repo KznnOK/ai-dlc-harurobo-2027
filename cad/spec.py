@@ -144,6 +144,41 @@ ELECTRONICS_BAY_Z_MM: float = 64.0
 ELECTRONICS_BAY_Z_MIN_MM: float = 34.0  # 6 mm clearance above bottom plate (z=28)
 
 # =============================================================================
+# Lower-Tier Localization Sensors: Orthogonal Measuring Wheels, IMU, Dual 2D LiDAR
+# =============================================================================
+# 1. Orthogonal independent measuring wheels (Ø38 mm omni-roller pods + rotary encoders)
+#    Mounted inside the +X and +Y cross-arm cavities through clean bottom-plate cutouts,
+#    decoupled from the 4 drive wheels so drive slip does not corrupt dead-reckoning.
+ODOM_WHEEL_DIAMETER_MM: float = 38.0
+ODOM_WHEEL_RADIUS_MM: float = ODOM_WHEEL_DIAMETER_MM / 2.0  # 19.0 mm (floor contact z=0)
+ODOM_WHEEL_WIDTH_MM: float = 10.0
+ODOM_WHEEL_X_POS_MM: tuple[float, float, float] = (135.0, 0.0, ODOM_WHEEL_RADIUS_MM)
+ODOM_WHEEL_Y_POS_MM: tuple[float, float, float] = (0.0, 135.0, ODOM_WHEEL_RADIUS_MM)
+ODOM_POD_CUTOUT_HALF_LONG_MM: float = 25.0  # 50 mm cutout clears Ø38 mm wheel by 6 mm/side
+ODOM_POD_CUTOUT_HALF_WIDE_MM: float = 12.0  # 24 mm cutout clears 10 mm width by 7 mm/side
+MASS_ODOM_WHEEL_POD_KG: float = 0.08  # Wheel + spring arm + rotary encoder per axis
+
+# 2. 6-DoF IMU module (mounted inside -X cross-arm cavity)
+IMU_POS_MM: tuple[float, float, float] = (-135.0, 0.0, 39.0)  # z in [34, 44] mm
+IMU_SIZE_XYZ_MM: tuple[float, float, float] = (24.0, 24.0, 10.0)
+MASS_IMU_KG: float = 0.03
+
+# 3. Dual 2D LiDARs (+X front & -X rear) at laser plane z = 70 mm (< 89 mm wood frames)
+#    Mounted inside open 150 mm sensor windows in the +/-X lower-frame bulkheads so
+#    lower-tier footprint stays 452 x 452 mm (<= 480 mm) and clears dice_lift_carriage (-231 mm).
+LIDAR_LASER_PLANE_Z_MM: float = 70.0  # Scans 89 mm official wood frames with 19 mm top margin
+LIDAR_RADIUS_MM: float = 19.0  # Ø38 mm compact 2D ToF scanner
+LIDAR_HEIGHT_MM: float = 34.0  # z in [53, 87] mm (25 mm above bottom plate, 17 mm below top plate)
+LIDAR_FRONT_POS_MM: tuple[float, float, float] = (206.0, 0.0, LIDAR_LASER_PLANE_Z_MM)
+LIDAR_REAR_POS_MM: tuple[float, float, float] = (-206.0, 0.0, LIDAR_LASER_PLANE_Z_MM)
+LIDAR_FOV_HALF_DEG: float = 75.0  # Unobstructed +-75 deg (150 deg each, 300 deg combined)
+LIDAR_NUM_RAYS: int = 151  # 1 deg angular resolution
+LIDAR_MIN_RANGE_M: float = 0.08
+LIDAR_MAX_RANGE_M: float = 8.0
+LOWER_FRAME_LIDAR_WINDOW_HALF_Y_MM: float = 75.0  # Leaves 30 mm corner posts on +/-X bulkheads
+MASS_LIDAR_KG: float = 0.12  # Per 2D LiDAR unit
+
+# =============================================================================
 # Upper Tier Deck & Support Columns (z >= 110 mm)
 # =============================================================================
 UPPER_COLUMN_Z_MIN_MM: float = 110.0
