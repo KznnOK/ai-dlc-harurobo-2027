@@ -206,13 +206,18 @@ class DiceRotatorParams:
     stowed_lift_m: float = 0.000  # pivot z = 185 mm (all dice parts >= 110 mm)
     rotate_lift_m: float = -0.040  # pivot z = 145 mm (45 deg corner z_min = 38.9 mm)
     grasp_lift_m: float = -0.110  # pivot z = 75 mm (matches resting 150 mm dice center)
+    # For ±90 deg rolls, paddles lie above/below the dice; tilt back to ±58 deg at pivot_z=122 mm
+    # (dice lowest corner z=18.7 mm, opened lower paddle bottom z=4.5 mm) so opening + horizontal
+    # retreat drops the dice onto its target face '6' without the lower paddle scooping it up.
+    orthogonal_place_lift_m: float = -0.063  # pivot z = 122 mm
+    orthogonal_release_roll_deg: float = 58.0
     clamp_nominal_m: float = 0.000  # inner width 151 mm
     clamp_open_m: float = 0.025  # inner width 201 mm (full open, +25.5 mm/side clearance)
     clamp_squeeze_m: float = -0.0040  # inner width 143 mm (within URDF lower limit 138 mm)
 
     # Pre-approach standoff & post-release retreat distances (meters)
     approach_standoff_m: float = 0.250
-    retreat_distance_m: float = 0.180
+    retreat_distance_m: float = 0.220
     approach_max_speed_mps: float = 0.35
     approach_accel_mps2: float = 0.80
 
@@ -230,10 +235,10 @@ class DiceRotatorParams:
     rotate_settle_sec: float = 0.25
     lower_to_place_sec: float = 0.45
     place_settle_sec: float = 0.20
-    release_open_sec: float = 0.30
-    release_settle_sec: float = 0.20
+    release_open_sec: float = 0.20
+    release_settle_sec: float = 0.10
     retreat_lift_sec: float = 0.35
-    final_observe_sec: float = 0.50
+    final_observe_sec: float = 0.70
 
     # Evaluation thresholds
     approach_max_displacement_m: float = 0.030
@@ -717,7 +722,7 @@ def compute_dice_command_profile(
     if max_phase == 1:
         return _sp(params.rotate_lift_m, 0.0, params.clamp_squeeze_m, x_grasp, y_grasp, done=True)
 
-    # --- Phase 2 & 3: Wrist X-Axis Roll -> Soft Place -> Open -> Lift Retreat -> Back Clear ---
+    # --- Phase 2 & 3: Wrist X-Axis Roll -> Soft Place -> Open -> Back Clear -> Lift Retreat ---
     dur_rotate = compute_dice_rotate_duration(plan.target_roll_rad, params)
     t_next = t + dur_rotate
     if sim_t < t_next:
@@ -730,34 +735,39 @@ def compute_dice_command_profile(
         return _sp(params.rotate_lift_m, plan.target_roll_rad, params.clamp_squeeze_m, x_grasp, y_grasp)
     t = t_next
 
+    is_orthogonal_roll = abs(abs(plan.target_roll_deg) - 90.0) < 10.0
+    place_lift_m = params.orthogonal_place_lift_m if is_orthogonal_roll else params.grasp_lift_m
+    place_roll_rad = (
+        math.copysign(math.radians(params.orthogonal_release_roll_deg), plan.target_roll_rad)
+        if is_orthogonal_roll
+        else plan.target_roll_rad
+    )
+
     t_next = t + params.lower_to_place_sec
     if sim_t < t_next:
-        z = _lerp(params.rotate_lift_m, params.grasp_lift_m, (sim_t - t) / max(1e-4, params.lower_to_place_sec))
-        return _sp(z, plan.target_roll_rad, params.clamp_squeeze_m, x_grasp, y_grasp)
+        frac = (sim_t - t) / max(1e-4, params.lower_to_place_sec)
+        z = _lerp(params.rotate_lift_m, place_lift_m, frac)
+        roll = _smoothstep(plan.target_roll_rad, place_roll_rad, frac)
+        return _sp(z, roll, params.clamp_squeeze_m, x_grasp, y_grasp)
     t = t_next
 
     t_next = t + params.place_settle_sec
     if sim_t < t_next:
-        return _sp(params.grasp_lift_m, plan.target_roll_rad, params.clamp_squeeze_m, x_grasp, y_grasp)
+        return _sp(place_lift_m, place_roll_rad, params.clamp_squeeze_m, x_grasp, y_grasp)
     t = t_next
 
     t_next = t + params.release_open_sec
     if sim_t < t_next:
         c = _lerp(params.clamp_squeeze_m, params.clamp_open_m, (sim_t - t) / max(1e-4, params.release_open_sec))
-        return _sp(params.grasp_lift_m, plan.target_roll_rad, c, x_grasp, y_grasp)
+        return _sp(place_lift_m, place_roll_rad, c, x_grasp, y_grasp)
     t = t_next
 
     t_next = t + params.release_settle_sec
     if sim_t < t_next:
-        return _sp(params.grasp_lift_m, plan.target_roll_rad, params.clamp_open_m, x_grasp, y_grasp)
+        return _sp(place_lift_m, place_roll_rad, params.clamp_open_m, x_grasp, y_grasp)
     t = t_next
 
-    t_next = t + params.retreat_lift_sec
-    if sim_t < t_next:
-        z = _lerp(params.grasp_lift_m, params.stowed_lift_m, (sim_t - t) / max(1e-4, params.retreat_lift_sec))
-        return _sp(z, plan.target_roll_rad, params.clamp_open_m, x_grasp, y_grasp)
-    t = t_next
-
+    # Back horizontally clear of the dice BEFORE lifting Z so an orthogonal lower paddle never scoops it
     dur_retreat = trapezoid_move_duration(
         params.retreat_distance_m,
         params.approach_max_speed_mps,
@@ -774,14 +784,20 @@ def compute_dice_command_profile(
         )
         rx = x_grasp + s * ux
         ry = y_grasp + s * uy
-        return _sp(params.stowed_lift_m, plan.target_roll_rad, params.clamp_open_m, rx, ry, v * ux, v * uy)
+        return _sp(place_lift_m, place_roll_rad, params.clamp_open_m, rx, ry, v * ux, v * uy)
+    t = t_next
+
+    t_next = t + params.retreat_lift_sec
+    if sim_t < t_next:
+        z = _lerp(place_lift_m, params.stowed_lift_m, (sim_t - t) / max(1e-4, params.retreat_lift_sec))
+        return _sp(z, place_roll_rad, params.clamp_open_m, x_retreat, y_retreat)
     t = t_next
 
     t_next = t + params.final_observe_sec
     if sim_t < t_next:
-        return _sp(params.stowed_lift_m, plan.target_roll_rad, params.clamp_open_m, x_retreat, y_retreat)
+        return _sp(params.stowed_lift_m, place_roll_rad, params.clamp_open_m, x_retreat, y_retreat)
 
-    return _sp(params.stowed_lift_m, plan.target_roll_rad, params.clamp_open_m, x_retreat, y_retreat, done=True)
+    return _sp(params.stowed_lift_m, place_roll_rad, params.clamp_open_m, x_retreat, y_retreat, done=True)
 
 
 # =============================================================================
