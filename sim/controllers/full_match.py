@@ -1,0 +1,2392 @@
+"""Full-field Phase A autonomous match controller, referee integration, and Gazebo GUI runner.
+
+Executes the integrated SAKURA AVENUE Phase A match sequence on the official 7.0 m x 7.0 m
+field (`harurobo_cad.urdf.xacro` + official 38 x 89 mm wood frames, dice zone, sakura zone,
+weed zone, and common zones 1..12):
+
+1. Exit Red Start Zone & Dice Rotation (+20 pt):
+   Uses `plan_dice_rotation` (rear-camera pre-approach planner) and `compute_dice_command_profile`
+   (including orthogonal tilt-release + horizontal retreat) from `sim/controllers/dice_rotator.py`
+   to turn the 150 mm sponge dice to top face "6" inside Red Dice Zone.
+2. Dual-Hand 6-Bottle Sakura Pickup (Left +Y 3 bottles + Right -Y 3 bottles):
+   Navigates into Area 2 (+10 pt) through the official slalom to Red Sakura Zone and picks up
+   6 three-tier sakura bottles (3 per side) by neck-hooking, reusing `SakuraHandParams` from
+   `sim/controllers/sakura_hand.py`. Herbicide arm/clamp joints remain fixed in `stowed` pose.
+3. Sequential Common Zone Placement (+180 pt + Gobuzaki +90 pt + Mankai +180 pt):
+   Navigates back to the Common Zone corridor and places all 6 sakura bottles upright with
+   full base contact in order: Zones 1, 2, 3 (Left hand) -> Zones 4, 5 (Gobuzaki), 12 (Mankai)
+   (Right hand), using soft-landing full-stroke lowering and unloaded fork retraction.
+4. Mankai Declaration & Referee Scoring:
+   Publishes `std_msgs/msg/Bool(data=True)` on `MANKAI_DECLARATION_TOPIC`
+   (`/referee/mankai_declaration`), received by an in-process ROS 2 Referee subscriber,
+   evaluates the full trajectory via `sim/referee/scorer.py`, and writes JSON/Markdown reports.
+
+Localization is abstracted behind `LocalizationSource` (currently `GroundTruthLocalization`
+from Gazebo `/dynamic_pose/info`) so LiDAR/AMCL or odometry fusion can be swapped in later.
+Supports both headless CI and real-time Gazebo GUI playback via `--gui`.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from typing import Any, Literal, Mapping, Protocol, Sequence
+import uuid
+import xml.etree.ElementTree as ET
+
+from sim.controllers.dice_rotator import (
+    ALL_ACTIVE_JOINTS as DICE_ACTIVE_JOINTS,
+    CLAMP_LEFT_CMD_TOPIC as DICE_CLAMP_LEFT_CMD_TOPIC,
+    CLAMP_LEFT_JOINT_NAME as DICE_CLAMP_LEFT_JOINT_NAME,
+    CLAMP_RIGHT_CMD_TOPIC as DICE_CLAMP_RIGHT_CMD_TOPIC,
+    CLAMP_RIGHT_JOINT_NAME as DICE_CLAMP_RIGHT_JOINT_NAME,
+    DICE_REST_Z_M,
+    LIFT_CMD_TOPIC as DICE_LIFT_CMD_TOPIC,
+    LIFT_JOINT_NAME as DICE_LIFT_JOINT_NAME,
+    STANDARD_DICE_SCENARIOS,
+    WRIST_CMD_TOPIC as DICE_WRIST_CMD_TOPIC,
+    WRIST_JOINT_NAME as DICE_WRIST_JOINT_NAME,
+    DiceActionPlan,
+    DiceRotatorParams,
+    _wrap_angle,
+    compute_dice_command_profile,
+    compute_dice_phase_timestamps,
+    dice_top_face_and_tilt_deg,
+    plan_dice_rotation,
+    render_sponge_dice_sdf,
+)
+from sim.controllers.herbicide_thrower import (
+    CAD_URDF_XACRO,
+    DEFAULT_CAD_BUILD_DIR,
+    ROBOT_CMD_VEL_TOPIC,
+    ROBOT_MODEL_NAME,
+    bottle_tilt_deg,
+    render_three_tier_bottle_sdf,
+)
+from sim.controllers.sakura_hand import (
+    SAKURA_BASE_BOTTLE_Y_M,
+    SAKURA_BODY_H_M,
+    SAKURA_BODY_R_M,
+    SAKURA_CAP_H_M,
+    SAKURA_CAP_R_M,
+    SAKURA_COM_Z_M,
+    SAKURA_MASS_KG,
+    SAKURA_NECK_H_M,
+    SAKURA_NECK_R_M,
+    SAKURA_RGBA,
+    SAKURA_SLOT_OFFSETS_X_M,
+    SAKURA_SLOT_PITCH_X_M,
+    SAKURA_TOTAL_H_M,
+    SakuraHandParams,
+    sample_trapezoid_move,
+    trapezoid_move_duration,
+)
+from sim.eval.objects_runner import ObjectPose, PoseVStreamParser
+from sim.eval.world_runner import build_gazebo_env, find_fatal_log_errors
+from sim.referee.models import (
+    MANKAI_DECLARATION_TOPIC,
+    BottleState,
+    DiceState,
+    RefereeConfig,
+    RefereeResult,
+    RobotState,
+    WorldSnapshot,
+)
+from sim.referee.report import format_markdown as format_referee_markdown
+from sim.referee.scorer import (
+    SCORE_AREA2_ENTRY,
+    SCORE_DICE_CHANGED,
+    SCORE_GOBUZAKI_BONUS,
+    SCORE_MANKAI_BONUS,
+    SCORE_SAKURA_PLACEMENT,
+    evaluate_run,
+)
+from sim.worlds.field_map import (
+    COMMON_ZONES,
+    FIELD_SIZE_M,
+    FLOOR_THICKNESS_M,
+    RED_DICE_SQUARE,
+    RED_DICE_ZONE,
+    RED_SAKURA_ZONE,
+    RED_SPAWN_XY,
+)
+from sim.worlds.generate_field_sdf import (
+    FLOOR_RGBA,
+    BoxSpec,
+    _render_box_xml,
+    _render_object_model_xml,
+    build_marking_boxes,
+    build_wood_frame_boxes,
+)
+from sim.worlds.objects_spec import (
+    OBJECT_SPECS,
+    RED_WEED_BOTTLE_Y,
+    RED_WEED_ZONE_CENTER_X,
+    ObjectPlacement,
+)
+
+WORLD_NAME = "harurobo_full_match"
+DICE_MODEL_NAME = "red_dice"
+DYNAMIC_POSE_TOPIC = f"/world/{WORLD_NAME}/dynamic_pose/info"
+JOINT_STATE_TOPIC = f"/world/{WORLD_NAME}/model/{ROBOT_MODEL_NAME}/joint_state"
+
+HandSide = Literal["left", "right"]
+
+# =============================================================================
+# Dual-Side Sakura Joint Names & Command Topics (Left +Y & Right -Y)
+# =============================================================================
+SAKURA_LEFT_LIFT_JOINT = "sakura_lift_left_joint"
+SAKURA_LEFT_SLIDE_JOINT = "sakura_slide_left_joint"
+SAKURA_LEFT_FORK_JOINTS: tuple[str, str, str] = (
+    "sakura_fork_left_0_joint",
+    "sakura_fork_left_1_joint",
+    "sakura_fork_left_2_joint",
+)
+
+SAKURA_RIGHT_LIFT_JOINT = "sakura_lift_right_joint"
+SAKURA_RIGHT_SLIDE_JOINT = "sakura_slide_right_joint"
+SAKURA_RIGHT_FORK_JOINTS: tuple[str, str, str] = (
+    "sakura_fork_right_0_joint",
+    "sakura_fork_right_1_joint",
+    "sakura_fork_right_2_joint",
+)
+
+ALL_SAKURA_LEFT_JOINTS: tuple[str, ...] = (
+    SAKURA_LEFT_LIFT_JOINT,
+    SAKURA_LEFT_SLIDE_JOINT,
+    *SAKURA_LEFT_FORK_JOINTS,
+)
+ALL_SAKURA_RIGHT_JOINTS: tuple[str, ...] = (
+    SAKURA_RIGHT_LIFT_JOINT,
+    SAKURA_RIGHT_SLIDE_JOINT,
+    *SAKURA_RIGHT_FORK_JOINTS,
+)
+ALL_MATCH_ACTIVE_JOINTS: tuple[str, ...] = (
+    *DICE_ACTIVE_JOINTS,
+    *ALL_SAKURA_LEFT_JOINTS,
+    *ALL_SAKURA_RIGHT_JOINTS,
+)
+
+
+def joint_cmd_topic(joint_name: str) -> str:
+    """Return Ignition/ROS 2 JointPositionController command topic for `joint_name`."""
+    return f"/model/{ROBOT_MODEL_NAME}/joint/{joint_name}/cmd_pos"
+
+
+ALL_MATCH_JOINT_CMD_TOPICS: dict[str, str] = {
+    jn: joint_cmd_topic(jn) for jn in ALL_MATCH_ACTIVE_JOINTS
+}
+
+# =============================================================================
+# Competition Object Layout for Full-Field Phase A Match
+# =============================================================================
+# Two 3-bottle 82 mm-pitch racks placed inside RED_SAKURA_ZONE (X in [0.038, 0.538],
+# Y in [4.724, 5.824]) during Setting Time for simultaneous 3-bottle neck-hook pickup.
+SAKURA_RACK_X_M: float = 0.450
+SAKURA_LEFT_GROUP_CENTER_Y_M: float = 5.050
+SAKURA_RIGHT_GROUP_CENTER_Y_M: float = 5.500
+
+SAKURA_TARGET_BOTTLE_NAMES: tuple[str, ...] = (
+    "red_sakura_01",
+    "red_sakura_02",
+    "red_sakura_03",
+    "red_sakura_04",
+    "red_sakura_05",
+    "red_sakura_06",
+)
+WEED_BOTTLE_NAMES: tuple[str, str, str] = (
+    "red_weed_01",
+    "red_weed_02",
+    "red_weed_03",
+)
+
+# Common zone placement plan: Zones 1..5 in order (Gobuzaki) + Zone 12 (Mankai)
+TARGET_COMMON_ZONE_SEQUENCE: tuple[int, ...] = (1, 2, 3, 4, 5, 12)
+
+
+@dataclass(frozen=True)
+class SakuraDropSlot:
+    """One scheduled sakura drop into an official Common Zone slot."""
+
+    zone_index: int
+    side: HandSide
+    fork_index: int
+    robot_y_m: float
+    robot_yaw_rad: float
+    expected_bottle_y_m: float
+
+
+def build_sakura_pickup_placements() -> tuple[tuple[str, float, float], ...]:
+    """Return (name, x, y) for the 6 target 3-tier sakura bottles inside RED_SAKURA_ZONE."""
+    items: list[tuple[str, float, float]] = []
+    # Group A (Left hand +Y at yaw=+pi/2): fork 0 (-0.082), 1 (0), 2 (+0.082) -> Y = 4.968, 5.050, 5.132
+    for i, dy in enumerate(SAKURA_SLOT_OFFSETS_X_M):
+        items.append((SAKURA_TARGET_BOTTLE_NAMES[i], SAKURA_RACK_X_M, SAKURA_LEFT_GROUP_CENTER_Y_M + dy))
+    # Group B (Right hand -Y at yaw=-pi/2): Y = 5.418, 5.500, 5.582
+    for i, dy in enumerate(SAKURA_SLOT_OFFSETS_X_M):
+        items.append((SAKURA_TARGET_BOTTLE_NAMES[3 + i], SAKURA_RACK_X_M, SAKURA_RIGHT_GROUP_CENTER_Y_M + dy))
+    return tuple(items)
+
+
+def build_sakura_drop_plan() -> tuple[SakuraDropSlot, ...]:
+    """Build collision-free 6-bottle sequential drop plan for Zones 1, 2, 3, 4, 5, 12.
+
+    Clearance guarantees against `red_weed_01..03` (Y=2.0, 4.0, 6.0), `red_weed_div_south`
+    (Y=2.962..3.000), `wall_north` (Y=6.962), and common-zone wood rungs:
+    - Left hand (yaw=-pi/2, +Y points +X): world_y = robot_y - fork_offset_x
+      * Zone 1 (center 1.231): fork 1 (0.000) -> robot_y = 1.231, bottle_y = 1.231
+      * Zone 2 (center 1.731): fork 0 (-0.082) -> robot_y = 1.649, bottle_y = 1.731
+      * Zone 3 (center 2.231): fork 2 (+0.082) -> robot_y = 2.313, bottle_y = 2.231
+    - Right hand (yaw=+pi/2, -Y points +X): world_y = robot_y + fork_offset_x
+      * Zone 4 (Y in [2.500, 2.962]): fork 1 (0.000) -> robot_y = 2.650, bottle_y = 2.650
+      * Zone 5 (center 3.231): fork 0 (-0.082) -> robot_y = 3.313, bottle_y = 3.231
+      * Zone 12 (Y in [6.500, 6.962]): fork 2 (+0.082) -> robot_y = 6.568, bottle_y = 6.650
+    """
+    return (
+        SakuraDropSlot(1, "left", 1, 1.231, -0.5 * math.pi, 1.231),
+        SakuraDropSlot(2, "left", 0, 1.649, -0.5 * math.pi, 1.731),
+        SakuraDropSlot(3, "left", 2, 2.313, -0.5 * math.pi, 2.231),
+        SakuraDropSlot(4, "right", 1, 2.650, 0.5 * math.pi, 2.650),
+        SakuraDropSlot(5, "right", 0, 3.313, 0.5 * math.pi, 3.231),
+        SakuraDropSlot(12, "right", 2, 6.568, 0.5 * math.pi, 6.650),
+    )
+
+
+# =============================================================================
+# Pluggable Localization Interface (Swappable for LiDAR/AMCL in Future Phase)
+# =============================================================================
+@dataclass(frozen=True)
+class RobotPose2D:
+    """2D robot pose estimate in competition field frame (meters, radians)."""
+
+    sim_time: float
+    x: float
+    y: float
+    yaw: float
+
+
+class LocalizationSource(Protocol):
+    """Abstract robot pose provider decoupled from navigation and task control."""
+
+    def get_robot_pose(self) -> RobotPose2D | None:
+        """Return latest estimated robot 2D pose, or None if not yet available."""
+        ...
+
+
+class GroundTruthLocalization:
+    """Gazebo ground-truth pose provider backed by `/world/.../dynamic_pose/info`."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._latest: RobotPose2D | None = None
+
+    def update_from_object_pose(self, pose: ObjectPose) -> None:
+        with self._lock:
+            self._latest = RobotPose2D(
+                sim_time=pose.sim_time,
+                x=pose.x,
+                y=pose.y,
+                yaw=pose.yaw,
+            )
+
+    def get_robot_pose(self) -> RobotPose2D | None:
+        with self._lock:
+            return self._latest
+
+
+# =============================================================================
+# Closed-Loop 4-Wheel Omni Pose Controller
+# =============================================================================
+@dataclass(frozen=True)
+class OmniControllerParams:
+    """Feedback gains and saturation limits for closed-loop 4-wheel omni tracking."""
+
+    kp_xy: float = 3.2
+    kp_yaw: float = 3.2
+    max_vx_mps: float = 1.05
+    max_vy_mps: float = 1.05
+    max_wz_rps: float = 1.60
+    pos_deadband_m: float = 0.0015
+    yaw_deadband_rad: float = 0.005
+
+
+def compute_omni_body_cmd(
+    current: RobotPose2D,
+    ref_x: float,
+    ref_y: float,
+    ref_yaw: float,
+    ref_vx_world: float = 0.0,
+    ref_vy_world: float = 0.0,
+    ref_wz: float = 0.0,
+    params: OmniControllerParams | None = None,
+) -> tuple[float, float, float]:
+    """Compute body-frame `(vx_body, vy_body, wz)` command for 4-wheel omni drive."""
+    cfg = params or OmniControllerParams()
+    ex = ref_x - current.x
+    ey = ref_y - current.y
+    eyaw = _wrap_angle(ref_yaw - current.yaw)
+
+    if (
+        abs(ref_vx_world) < 1e-4
+        and abs(ref_vy_world) < 1e-4
+        and abs(ref_wz) < 1e-4
+        and abs(ex) < cfg.pos_deadband_m
+        and abs(ey) < cfg.pos_deadband_m
+        and abs(eyaw) < cfg.yaw_deadband_rad
+    ):
+        return (0.0, 0.0, 0.0)
+
+    vx_w = max(-cfg.max_vx_mps, min(cfg.max_vx_mps, ref_vx_world + cfg.kp_xy * ex))
+    vy_w = max(-cfg.max_vy_mps, min(cfg.max_vy_mps, ref_vy_world + cfg.kp_xy * ey))
+    wz = max(-cfg.max_wz_rps, min(cfg.max_wz_rps, ref_wz + cfg.kp_yaw * eyaw))
+
+    cy = math.cos(current.yaw)
+    sy = math.sin(current.yaw)
+    vx_body = cy * vx_w + sy * vy_w
+    vy_body = -sy * vx_w + cy * vy_w
+    return (vx_body, vy_body, wz)
+
+
+# =============================================================================
+# Full-Field Match Parameters & Deterministic Trajectory Planner
+# =============================================================================
+@dataclass(frozen=True)
+class FullMatchParams:
+    """Parameters governing the full-field Phase A autonomous match sequence."""
+
+    dice_scenario: str = "face6_minus_y_plus90"
+    dice_params: DiceRotatorParams = DiceRotatorParams()
+    sakura_params: SakuraHandParams = SakuraHandParams()
+    omni_params: OmniControllerParams = OmniControllerParams()
+
+    # Navigation speed profiles (unloaded vs carrying 6 sakura bottles)
+    nav_unloaded_speed_mps: float = 0.90
+    nav_unloaded_accel_mps2: float = 1.40
+    nav_loaded_speed_mps: float = 0.65
+    nav_loaded_accel_mps2: float = 1.10
+    nav_step_speed_mps: float = 0.45
+    nav_step_accel_mps2: float = 0.90
+    turn_unloaded_speed_rps: float = 1.40
+    turn_unloaded_accel_rps2: float = 2.00
+    turn_loaded_speed_rps: float = 0.90
+    turn_loaded_accel_rps2: float = 1.40
+
+    # Key field coordinates (meters)
+    common_corridor_x_m: float = 2.600
+    common_drop_robot_x_m: float = 3.065
+    sakura_pickup_robot_x_m: float = SAKURA_RACK_X_M + SAKURA_BASE_BOTTLE_Y_M + 0.080  # 0.827 m
+
+    # Settle / declaration durations (seconds)
+    startup_settle_sec: float = 0.40
+    waypoint_settle_sec: float = 0.12
+    dice_restow_sec: float = 0.40
+    mankai_declare_hold_sec: float = 0.80
+
+    # Physics
+    physics_step_sec: float = 0.001
+
+    @property
+    def common_drop_slide_m(self) -> float:
+        """Slide stroke placing bottle center at Common Zone X=3.500 m."""
+        return 3.500 - self.common_drop_robot_x_m - SAKURA_BASE_BOTTLE_Y_M
+
+
+@dataclass(frozen=True)
+class HandCommand:
+    """Command setpoints for one 3-bottle sakura hand (left or right)."""
+
+    lift_m: float = 0.0
+    slide_m: float = 0.0
+    forks_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+
+@dataclass(frozen=True)
+class DiceCommand:
+    """Command setpoints for the 4 rear dice mechanism joints."""
+
+    lift_m: float = 0.0
+    wrist_roll_rad: float = 0.0
+    clamp_m: float = 0.0
+
+
+@dataclass(frozen=True)
+class FullMatchSetpoint:
+    """Complete instantaneous command setpoint for base + 14 active joints + Mankai flag."""
+
+    phase: str
+    robot_ref_x_m: float
+    robot_ref_y_m: float
+    robot_ref_yaw_rad: float
+    robot_ref_vx_mps: float
+    robot_ref_vy_mps: float
+    robot_ref_wz_rps: float
+    dice: DiceCommand
+    sakura_left: HandCommand
+    sakura_right: HandCommand
+    declare_mankai: bool = False
+    done: bool = False
+
+
+@dataclass(frozen=True)
+class TimelineSegment:
+    """One atomic time-bounded segment in the deterministic Phase A match plan."""
+
+    phase: str
+    kind: Literal[
+        "hold",
+        "move",
+        "turn",
+        "dice_sequence",
+        "dice_restow",
+        "sakura_pickup",
+        "sakura_drop",
+        "declare_mankai",
+    ]
+    t_start: float
+    t_end: float
+    x0: float
+    y0: float
+    yaw0: float
+    x1: float
+    y1: float
+    yaw1: float
+    v_max: float = 0.0
+    a_max: float = 0.0
+    side: HandSide | None = None
+    fork_index: int = -1
+    left_forks_before: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    right_forks_before: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    slide_target: float = 0.0
+    dice_roll_from: float = 0.0
+    dice_clamp_from: float = 0.0
+
+
+@dataclass(frozen=True)
+class FullMatchPlan:
+    """Complete precomputed Phase A match schedule with phase boundaries."""
+
+    dice_plan: DiceActionPlan
+    drop_slots: tuple[SakuraDropSlot, ...]
+    segments: tuple[TimelineSegment, ...]
+    phase_bounds: dict[str, tuple[float, float]]
+    total_duration_s: float
+
+
+def _lerp(a: float, b: float, frac: float) -> float:
+    f = min(1.0, max(0.0, frac))
+    return a + (b - a) * f
+
+
+def _sakura_pickup_duration(sp: SakuraHandParams) -> float:
+    return (
+        sp.pickup_lower_sec
+        + sp.pickup_slide_engage_sec
+        + sp.pickup_engage_settle_sec
+        + sp.pickup_lift_sec
+        + sp.pickup_slide_retract_sec
+        + sp.pickup_hold_sec
+    )
+
+
+def _sakura_drop_duration(sp: SakuraHandParams) -> float:
+    return (
+        sp.drop_slide_deploy_sec
+        + sp.drop_lower_sec
+        + sp.drop_pre_release_settle_sec
+        + sp.drop_fork_retract_sec
+        + sp.drop_post_release_settle_sec
+        + sp.drop_lift_after_sec
+        + sp.drop_slide_retract_sec
+    )
+
+
+def build_full_match_plan(
+    params: FullMatchParams,
+    *,
+    dice_initial_rpy: tuple[float, float, float] | None = None,
+) -> FullMatchPlan:
+    """Compile the complete collision-free Phase A match timeline."""
+    rpy = (
+        dice_initial_rpy
+        if dice_initial_rpy is not None
+        else STANDARD_DICE_SCENARIOS[params.dice_scenario]
+    )
+    dice_xy = RED_DICE_SQUARE.center
+    dice_plan = plan_dice_rotation(
+        rpy[0],
+        rpy[1],
+        rpy[2],
+        target_face=6,
+        preferred_approach="area1_west",
+        dice_xy=dice_xy,
+        params=params.dice_params,
+        scenario_name=params.dice_scenario,
+    )
+    drop_slots = build_sakura_drop_plan()
+
+    sp = params.sakura_params
+    dp = params.dice_params
+    f_hold = sp.fork_hold_m
+    f_ret = sp.fork_retract_m
+
+    segments: list[TimelineSegment] = []
+    t = 0.0
+    cur_x, cur_y = RED_SPAWN_XY
+    cur_yaw = 0.0
+    left_forks: tuple[float, float, float] = (f_hold, f_hold, f_hold)
+    right_forks: tuple[float, float, float] = (f_hold, f_hold, f_hold)
+
+    def add_hold(phase: str, dur: float) -> None:
+        nonlocal t
+        if dur <= 1e-9:
+            return
+        segments.append(
+            TimelineSegment(
+                phase=phase,
+                kind="hold",
+                t_start=t,
+                t_end=t + dur,
+                x0=cur_x,
+                y0=cur_y,
+                yaw0=cur_yaw,
+                x1=cur_x,
+                y1=cur_y,
+                yaw1=cur_yaw,
+                left_forks_before=left_forks,
+                right_forks_before=right_forks,
+            )
+        )
+        t += dur
+
+    def add_move(phase: str, tx: float, ty: float, v_max: float, a_max: float, settle: float = 0.0) -> None:
+        nonlocal t, cur_x, cur_y
+        dist = math.hypot(tx - cur_x, ty - cur_y)
+        dur = trapezoid_move_duration(dist, v_max, a_max)
+        if dur > 1e-9:
+            segments.append(
+                TimelineSegment(
+                    phase=phase,
+                    kind="move",
+                    t_start=t,
+                    t_end=t + dur,
+                    x0=cur_x,
+                    y0=cur_y,
+                    yaw0=cur_yaw,
+                    x1=tx,
+                    y1=ty,
+                    yaw1=cur_yaw,
+                    v_max=v_max,
+                    a_max=a_max,
+                    left_forks_before=left_forks,
+                    right_forks_before=right_forks,
+                )
+            )
+            t += dur
+            cur_x, cur_y = tx, ty
+        if settle > 1e-9:
+            add_hold(phase, settle)
+
+    def add_turn(phase: str, tyaw: float, w_max: float, alpha_max: float, settle: float = 0.12) -> None:
+        nonlocal t, cur_yaw
+        dyaw = _wrap_angle(tyaw - cur_yaw)
+        dur = trapezoid_move_duration(abs(dyaw), w_max, alpha_max)
+        if dur > 1e-9:
+            segments.append(
+                TimelineSegment(
+                    phase=phase,
+                    kind="turn",
+                    t_start=t,
+                    t_end=t + dur,
+                    x0=cur_x,
+                    y0=cur_y,
+                    yaw0=cur_yaw,
+                    x1=cur_x,
+                    y1=cur_y,
+                    yaw1=cur_yaw + dyaw,
+                    v_max=w_max,
+                    a_max=alpha_max,
+                    left_forks_before=left_forks,
+                    right_forks_before=right_forks,
+                )
+            )
+            t += dur
+            cur_yaw = _wrap_angle(tyaw)
+        if settle > 1e-9:
+            add_hold(phase, settle)
+
+    vu, au = params.nav_unloaded_speed_mps, params.nav_unloaded_accel_mps2
+    vl, al = params.nav_loaded_speed_mps, params.nav_loaded_accel_mps2
+    vs, as_ = params.nav_step_speed_mps, params.nav_step_accel_mps2
+    wu, alphau = params.turn_unloaded_speed_rps, params.turn_unloaded_accel_rps2
+    wl, alphal = params.turn_loaded_speed_rps, params.turn_loaded_accel_rps2
+
+    # --- Phase 0: Startup settle in Red Start Zone ---
+    add_hold("startup_settle", params.startup_settle_sec)
+
+    # --- Phase 1: Exit Start Zone & approach Dice Zone standoff ---
+    add_move("exit_start_to_dice", 2.100, 0.388, vu, au, settle=0.10)
+    add_move("exit_start_to_dice", 2.100, 0.450, vu, au, settle=0.05)
+    add_turn("exit_start_to_dice", dice_plan.robot_yaw_rad, wu, alphau, settle=0.15)
+    add_move(
+        "exit_start_to_dice",
+        dice_plan.standoff_robot_xy[0],
+        dice_plan.standoff_robot_xy[1],
+        vs,
+        as_,
+        settle=0.20,
+    )
+
+    # --- Phase 2: Dice Rotation to Face "6" (reuses dice_rotator.py profile directly) ---
+    dice_ts = compute_dice_phase_timestamps(dice_plan, dp)
+    dice_dur = dice_ts.t_end_phase2
+    segments.append(
+        TimelineSegment(
+            phase="dice_rotation",
+            kind="dice_sequence",
+            t_start=t,
+            t_end=t + dice_dur,
+            x0=cur_x,
+            y0=cur_y,
+            yaw0=cur_yaw,
+            x1=dice_plan.retreat_robot_xy[0],
+            y1=dice_plan.retreat_robot_xy[1],
+            yaw1=dice_plan.robot_yaw_rad,
+            left_forks_before=left_forks,
+            right_forks_before=right_forks,
+        )
+    )
+    t += dice_dur
+    cur_x, cur_y = dice_plan.retreat_robot_xy
+    cur_yaw = dice_plan.robot_yaw_rad
+
+    # Restow dice wrist/clamp cleanly before navigating to Area 2
+    end_dice_cmd = compute_dice_command_profile(dice_dur + 0.1, dice_plan, dp, max_phase=3)
+    segments.append(
+        TimelineSegment(
+            phase="dice_rotation",
+            kind="dice_restow",
+            t_start=t,
+            t_end=t + params.dice_restow_sec,
+            x0=cur_x,
+            y0=cur_y,
+            yaw0=cur_yaw,
+            x1=cur_x,
+            y1=cur_y,
+            yaw1=cur_yaw,
+            left_forks_before=left_forks,
+            right_forks_before=right_forks,
+            dice_roll_from=end_dice_cmd.wrist_roll_rad,
+            dice_clamp_from=end_dice_cmd.clamp_m,
+        )
+    )
+    t += params.dice_restow_sec
+
+    # --- Phase 3: Navigate into Area 2 & through official Slalom to Red Sakura Zone ---
+    add_move("navigate_to_sakura_zone", 2.300, 0.382, vu, au)
+    add_move("navigate_to_sakura_zone", 2.300, 1.320, vu, au, settle=0.10)
+    add_turn("navigate_to_sakura_zone", 0.5 * math.pi, wu, alphau, settle=0.12)
+    add_move("navigate_to_sakura_zone", 1.070, 1.320, vu, au, settle=0.08)
+    add_move("navigate_to_sakura_zone", 1.070, 3.150, vu, au, settle=0.08)
+    add_move("navigate_to_sakura_zone", 0.570, 3.150, vu, au, settle=0.08)
+    add_move("navigate_to_sakura_zone", 0.570, 4.180, vu, au, settle=0.08)
+    add_move("navigate_to_sakura_zone", 1.070, 4.180, vu, au, settle=0.08)
+    add_move("navigate_to_sakura_zone", 1.070, SAKURA_LEFT_GROUP_CENTER_Y_M, vu, au, settle=0.10)
+    add_move(
+        "navigate_to_sakura_zone",
+        params.sakura_pickup_robot_x_m,
+        SAKURA_LEFT_GROUP_CENTER_Y_M,
+        vs,
+        as_,
+        settle=0.25,
+    )
+
+    # --- Phase 4a: Pickup 3 Sakura Bottles with Left (+Y) Hand ---
+    pickup_dur = _sakura_pickup_duration(sp)
+    segments.append(
+        TimelineSegment(
+            phase="pickup_sakura_left",
+            kind="sakura_pickup",
+            t_start=t,
+            t_end=t + pickup_dur,
+            x0=cur_x,
+            y0=cur_y,
+            yaw0=cur_yaw,
+            x1=cur_x,
+            y1=cur_y,
+            yaw1=cur_yaw,
+            side="left",
+            left_forks_before=left_forks,
+            right_forks_before=right_forks,
+            slide_target=sp.pickup_slide_m,
+        )
+    )
+    t += pickup_dur
+
+    # --- Phase 4b: Reposition, Turn 180 deg, and Pickup 3 Sakura Bottles with Right (-Y) Hand ---
+    add_move("pickup_sakura_right", 1.100, SAKURA_LEFT_GROUP_CENTER_Y_M, vs, as_, settle=0.10)
+    add_move("pickup_sakura_right", 1.100, 5.275, vs, as_, settle=0.10)
+    add_turn("pickup_sakura_right", -0.5 * math.pi, wl, alphal, settle=0.20)
+    add_move("pickup_sakura_right", 1.100, SAKURA_RIGHT_GROUP_CENTER_Y_M, vs, as_, settle=0.10)
+    add_move(
+        "pickup_sakura_right",
+        params.sakura_pickup_robot_x_m,
+        SAKURA_RIGHT_GROUP_CENTER_Y_M,
+        vs,
+        as_,
+        settle=0.25,
+    )
+    segments.append(
+        TimelineSegment(
+            phase="pickup_sakura_right",
+            kind="sakura_pickup",
+            t_start=t,
+            t_end=t + pickup_dur,
+            x0=cur_x,
+            y0=cur_y,
+            yaw0=cur_yaw,
+            x1=cur_x,
+            y1=cur_y,
+            yaw1=cur_yaw,
+            side="right",
+            left_forks_before=left_forks,
+            right_forks_before=right_forks,
+            slide_target=sp.pickup_slide_m,
+        )
+    )
+    t += pickup_dur
+
+    # --- Phase 5: Transport 6 Sakura Bottles through Slalom to Common Zone Corridor ---
+    add_move("transport_to_common_zones", 1.070, SAKURA_RIGHT_GROUP_CENTER_Y_M, vs, as_, settle=0.10)
+    add_move("transport_to_common_zones", 1.070, 4.180, vl, al, settle=0.10)
+    add_move("transport_to_common_zones", 0.570, 4.180, vl, al, settle=0.10)
+    add_move("transport_to_common_zones", 0.570, 3.150, vl, al, settle=0.10)
+    add_move("transport_to_common_zones", 1.070, 3.150, vl, al, settle=0.10)
+    add_move("transport_to_common_zones", 1.070, 1.320, vl, al, settle=0.10)
+    add_move("transport_to_common_zones", params.common_corridor_x_m, 1.320, vl, al, settle=0.15)
+
+    # --- Phase 6: Place 6 Sakura Bottles into Common Zones 1, 2, 3, 4, 5, 12 ---
+    drop_dur = _sakura_drop_duration(sp)
+    drop_slide = params.common_drop_slide_m
+    for slot in drop_slots:
+        phase_name = f"place_common_zone_{slot.zone_index}"
+        # Align yaw in the open corridor before approaching if switching hands
+        if abs(_wrap_angle(slot.robot_yaw_rad - cur_yaw)) > 0.05:
+            add_turn(phase_name, slot.robot_yaw_rad, wl, alphal, settle=0.20)
+        # Travel along open corridor X=2.600 (completely clear of weed bottles & wood dividers)
+        add_move(phase_name, params.common_corridor_x_m, slot.robot_y_m, vl, al, settle=0.12)
+        # Step into drop X=3.065 aligned with Common Zone
+        add_move(phase_name, params.common_drop_robot_x_m, slot.robot_y_m, vs, as_, settle=0.25)
+
+        segments.append(
+            TimelineSegment(
+                phase=phase_name,
+                kind="sakura_drop",
+                t_start=t,
+                t_end=t + drop_dur,
+                x0=cur_x,
+                y0=cur_y,
+                yaw0=cur_yaw,
+                x1=cur_x,
+                y1=cur_y,
+                yaw1=cur_yaw,
+                side=slot.side,
+                fork_index=slot.fork_index,
+                left_forks_before=left_forks,
+                right_forks_before=right_forks,
+                slide_target=drop_slide,
+            )
+        )
+        t += drop_dur
+
+        if slot.side == "left":
+            lf = list(left_forks)
+            lf[slot.fork_index] = f_ret
+            left_forks = (lf[0], lf[1], lf[2])
+        else:
+            rf = list(right_forks)
+            rf[slot.fork_index] = f_ret
+            right_forks = (rf[0], rf[1], rf[2])
+
+        # Step back into open corridor clear of Common Zone & weed zone
+        add_move(phase_name, params.common_corridor_x_m, slot.robot_y_m, vs, as_, settle=0.12)
+
+    # --- Phase 7: Mankai Declaration via ROS 2 Topic & Final Observation ---
+    segments.append(
+        TimelineSegment(
+            phase="mankai_declaration",
+            kind="declare_mankai",
+            t_start=t,
+            t_end=t + params.mankai_declare_hold_sec,
+            x0=cur_x,
+            y0=cur_y,
+            yaw0=cur_yaw,
+            x1=cur_x,
+            y1=cur_y,
+            yaw1=cur_yaw,
+            left_forks_before=left_forks,
+            right_forks_before=right_forks,
+        )
+    )
+    t += params.mankai_declare_hold_sec
+
+    # Aggregate phase bounds in order of appearance
+    phase_bounds: dict[str, tuple[float, float]] = {}
+    for seg in segments:
+        if seg.phase not in phase_bounds:
+            phase_bounds[seg.phase] = (seg.t_start, seg.t_end)
+        else:
+            prev_start, _prev_end = phase_bounds[seg.phase]
+            phase_bounds[seg.phase] = (prev_start, seg.t_end)
+
+    return FullMatchPlan(
+        dice_plan=dice_plan,
+        drop_slots=drop_slots,
+        segments=tuple(segments),
+        phase_bounds=phase_bounds,
+        total_duration_s=t,
+    )
+
+
+def _sample_sakura_pickup_hand(
+    local_t: float,
+    forks: tuple[float, float, float],
+    slide_target: float,
+    sp: SakuraHandParams,
+) -> HandCommand:
+    """Compute time-indexed lift/slide/fork setpoints for 3-bottle simultaneous pickup."""
+    t = 0.0
+    t_next = t + sp.pickup_lower_sec
+    if local_t < t_next:
+        lift = _lerp(sp.carry_lift_m, sp.pickup_lift_m, (local_t - t) / max(1e-4, sp.pickup_lower_sec))
+        return HandCommand(lift, sp.carry_slide_m, forks)
+    t = t_next
+
+    t_next = t + sp.pickup_slide_engage_sec
+    if local_t < t_next:
+        slide = _lerp(sp.carry_slide_m, slide_target, (local_t - t) / max(1e-4, sp.pickup_slide_engage_sec))
+        return HandCommand(sp.pickup_lift_m, slide, forks)
+    t = t_next
+
+    t_next = t + sp.pickup_engage_settle_sec
+    if local_t < t_next:
+        return HandCommand(sp.pickup_lift_m, slide_target, forks)
+    t = t_next
+
+    t_next = t + sp.pickup_lift_sec
+    if local_t < t_next:
+        lift = _lerp(sp.pickup_lift_m, sp.carry_lift_m, (local_t - t) / max(1e-4, sp.pickup_lift_sec))
+        return HandCommand(lift, slide_target, forks)
+    t = t_next
+
+    t_next = t + sp.pickup_slide_retract_sec
+    if local_t < t_next:
+        slide = _lerp(slide_target, sp.carry_slide_m, (local_t - t) / max(1e-4, sp.pickup_slide_retract_sec))
+        return HandCommand(sp.carry_lift_m, slide, forks)
+
+    return HandCommand(sp.carry_lift_m, sp.carry_slide_m, forks)
+
+
+def _sample_sakura_drop_hand(
+    local_t: float,
+    fork_index: int,
+    forks_before: tuple[float, float, float],
+    slide_target: float,
+    sp: SakuraHandParams,
+) -> HandCommand:
+    """Compute time-indexed soft-landing drop setpoints (reuses PR #34 strategy)."""
+    forks_after_list = list(forks_before)
+    forks_after_list[fork_index] = sp.fork_retract_m
+    forks_after = (forks_after_list[0], forks_after_list[1], forks_after_list[2])
+
+    t = 0.0
+    t_next = t + sp.drop_slide_deploy_sec
+    if local_t < t_next:
+        slide = _lerp(sp.carry_slide_m, slide_target, (local_t - t) / max(1e-4, sp.drop_slide_deploy_sec))
+        return HandCommand(sp.carry_lift_m, slide, forks_before)
+    t = t_next
+
+    t_next = t + sp.drop_lower_sec
+    if local_t < t_next:
+        lift = _lerp(sp.carry_lift_m, sp.drop_lift_m, (local_t - t) / max(1e-4, sp.drop_lower_sec))
+        return HandCommand(lift, slide_target, forks_before)
+    t = t_next
+
+    t_next = t + sp.drop_pre_release_settle_sec
+    if local_t < t_next:
+        return HandCommand(sp.drop_lift_m, slide_target, forks_before)
+    t = t_next
+
+    t_next = t + sp.drop_fork_retract_sec
+    if local_t < t_next:
+        f_val = _lerp(sp.fork_hold_m, sp.fork_retract_m, (local_t - t) / max(1e-4, sp.drop_fork_retract_sec))
+        f_mid = list(forks_before)
+        f_mid[fork_index] = f_val
+        return HandCommand(sp.drop_lift_m, slide_target, (f_mid[0], f_mid[1], f_mid[2]))
+    t = t_next
+
+    t_next = t + sp.drop_post_release_settle_sec
+    if local_t < t_next:
+        return HandCommand(sp.drop_lift_m, slide_target, forks_after)
+    t = t_next
+
+    t_next = t + sp.drop_lift_after_sec
+    if local_t < t_next:
+        lift = _lerp(sp.drop_lift_m, sp.carry_lift_m, (local_t - t) / max(1e-4, sp.drop_lift_after_sec))
+        return HandCommand(lift, slide_target, forks_after)
+    t = t_next
+
+    t_next = t + sp.drop_slide_retract_sec
+    if local_t < t_next:
+        slide = _lerp(slide_target, sp.carry_slide_m, (local_t - t) / max(1e-4, sp.drop_slide_retract_sec))
+        return HandCommand(sp.carry_lift_m, slide, forks_after)
+
+    return HandCommand(sp.carry_lift_m, sp.carry_slide_m, forks_after)
+
+
+def sample_full_match_setpoint(
+    sim_t: float,
+    plan: FullMatchPlan,
+    params: FullMatchParams,
+) -> FullMatchSetpoint:
+    """Sample instantaneous base + joint + Mankai command setpoints at `sim_t` (s)."""
+    sp = params.sakura_params
+    dp = params.dice_params
+
+    if not plan.segments:
+        return FullMatchSetpoint(
+            phase="done",
+            robot_ref_x_m=RED_SPAWN_XY[0],
+            robot_ref_y_m=RED_SPAWN_XY[1],
+            robot_ref_yaw_rad=0.0,
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=DiceCommand(),
+            sakura_left=HandCommand(),
+            sakura_right=HandCommand(),
+            declare_mankai=False,
+            done=True,
+        )
+
+    if sim_t >= plan.total_duration_s:
+        last = plan.segments[-1]
+        return FullMatchSetpoint(
+            phase=last.phase,
+            robot_ref_x_m=last.x1,
+            robot_ref_y_m=last.y1,
+            robot_ref_yaw_rad=_wrap_angle(last.yaw1),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=DiceCommand(dp.stowed_lift_m, 0.0, dp.clamp_nominal_m),
+            sakura_left=HandCommand(sp.carry_lift_m, sp.carry_slide_m, last.left_forks_before),
+            sakura_right=HandCommand(sp.carry_lift_m, sp.carry_slide_m, last.right_forks_before),
+            declare_mankai=True,
+            done=True,
+        )
+
+    t_clamped = max(0.0, sim_t)
+    seg = plan.segments[-1]
+    for cand in plan.segments:
+        if t_clamped < cand.t_end:
+            seg = cand
+            break
+
+    local_t = max(0.0, t_clamped - seg.t_start)
+    dice_cmd = DiceCommand(dp.stowed_lift_m, 0.0, dp.clamp_nominal_m)
+    left_cmd = HandCommand(sp.carry_lift_m, sp.carry_slide_m, seg.left_forks_before)
+    right_cmd = HandCommand(sp.carry_lift_m, sp.carry_slide_m, seg.right_forks_before)
+
+    if seg.kind == "hold":
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=seg.x0,
+            robot_ref_y_m=seg.y0,
+            robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+        )
+
+    if seg.kind == "move":
+        dx = seg.x1 - seg.x0
+        dy = seg.y1 - seg.y0
+        dist = math.hypot(dx, dy)
+        if dist <= 1e-9:
+            rx, ry, vx, vy = seg.x1, seg.y1, 0.0, 0.0
+        else:
+            s, v = sample_trapezoid_move(local_t, 0.0, dist, seg.v_max, seg.a_max)
+            ux, uy = dx / dist, dy / dist
+            rx = seg.x0 + s * ux
+            ry = seg.y0 + s * uy
+            vx = v * ux
+            vy = v * uy
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=rx,
+            robot_ref_y_m=ry,
+            robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+            robot_ref_vx_mps=vx,
+            robot_ref_vy_mps=vy,
+            robot_ref_wz_rps=0.0,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+        )
+
+    if seg.kind == "turn":
+        yaw_pos, wz = sample_trapezoid_move(local_t, seg.yaw0, seg.yaw1, seg.v_max, seg.a_max)
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=seg.x0,
+            robot_ref_y_m=seg.y0,
+            robot_ref_yaw_rad=_wrap_angle(yaw_pos),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=wz,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+        )
+
+    if seg.kind == "dice_sequence":
+        d_sp = compute_dice_command_profile(local_t, plan.dice_plan, dp, max_phase=3)
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=d_sp.robot_ref_x_m,
+            robot_ref_y_m=d_sp.robot_ref_y_m,
+            robot_ref_yaw_rad=_wrap_angle(d_sp.robot_ref_yaw_rad),
+            robot_ref_vx_mps=d_sp.robot_ref_vx_mps,
+            robot_ref_vy_mps=d_sp.robot_ref_vy_mps,
+            robot_ref_wz_rps=0.0,
+            dice=DiceCommand(d_sp.lift_m, d_sp.wrist_roll_rad, d_sp.clamp_m),
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+        )
+
+    if seg.kind == "dice_restow":
+        frac = local_t / max(1e-4, seg.t_end - seg.t_start)
+        roll = _lerp(seg.dice_roll_from, 0.0, frac)
+        clamp = _lerp(seg.dice_clamp_from, dp.clamp_nominal_m, frac)
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=seg.x0,
+            robot_ref_y_m=seg.y0,
+            robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=DiceCommand(dp.stowed_lift_m, roll, clamp),
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+        )
+
+    if seg.kind == "sakura_pickup":
+        if seg.side == "left":
+            left_cmd = _sample_sakura_pickup_hand(local_t, seg.left_forks_before, seg.slide_target, sp)
+        else:
+            right_cmd = _sample_sakura_pickup_hand(local_t, seg.right_forks_before, seg.slide_target, sp)
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=seg.x0,
+            robot_ref_y_m=seg.y0,
+            robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+        )
+
+    if seg.kind == "sakura_drop":
+        if seg.side == "left":
+            left_cmd = _sample_sakura_drop_hand(
+                local_t, seg.fork_index, seg.left_forks_before, seg.slide_target, sp
+            )
+        else:
+            right_cmd = _sample_sakura_drop_hand(
+                local_t, seg.fork_index, seg.right_forks_before, seg.slide_target, sp
+            )
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=seg.x0,
+            robot_ref_y_m=seg.y0,
+            robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+        )
+
+    # declare_mankai
+    return FullMatchSetpoint(
+        phase=seg.phase,
+        robot_ref_x_m=seg.x0,
+        robot_ref_y_m=seg.y0,
+        robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+        robot_ref_vx_mps=0.0,
+        robot_ref_vy_mps=0.0,
+        robot_ref_wz_rps=0.0,
+        dice=dice_cmd,
+        sakura_left=left_cmd,
+        sakura_right=right_cmd,
+        declare_mankai=True,
+    )
+
+
+# =============================================================================
+# Full-Field SDF Robot Plugin Injection & World Builder
+# =============================================================================
+def inject_full_match_control_plugins(
+    robot_sdf_xml: str,
+    params: FullMatchParams,
+    *,
+    robot_pose_xyz: tuple[float, float, float] = (RED_SPAWN_XY[0], RED_SPAWN_XY[1], 0.002),
+    robot_yaw_rad: float = 0.0,
+) -> str:
+    """Configure `harurobo_cad` SDF for full-field Phase A match.
+
+    - Locks `herbicide_*` joints to `fixed` in safe `stowed` pose (Phase A does not throw).
+    - Activates all 4 rear dice joints + all 10 left/right sakura hand joints with proven
+      PID gains and dynamics from `DiceRotatorParams` and `SakuraHandParams`.
+    - Injects `JointStatePublisher` and 14 `JointPositionController` plugins.
+    """
+    root = ET.fromstring(robot_sdf_xml)
+    model = root.find("model") if root.tag == "sdf" else root
+    if model is None or model.tag != "model":
+        raise ValueError("Expected <sdf><model>...</model></sdf> or <model> root element")
+
+    model.set("name", ROBOT_MODEL_NAME)
+
+    pose_el = model.find("pose")
+    if pose_el is None:
+        pose_el = ET.Element("pose")
+        model.insert(0, pose_el)
+    pose_el.text = (
+        f"{robot_pose_xyz[0]:.6f} {robot_pose_xyz[1]:.6f} {robot_pose_xyz[2]:.6f} "
+        f"0 0 {robot_yaw_rad:.6f}"
+    )
+
+    dp = params.dice_params
+    sp = params.sakura_params
+    active_set = set(ALL_MATCH_ACTIVE_JOINTS)
+
+    for joint in model.findall("joint"):
+        jname = joint.get("name", "")
+        if jname.startswith("herbicide_"):
+            joint.set("type", "fixed")
+            continue
+        if jname not in active_set:
+            continue
+
+        if jname == DICE_LIFT_JOINT_NAME:
+            effort, vel, damp, fric = dp.lift_effort_n, dp.lift_velocity_mps, dp.lift_damping, dp.lift_friction
+        elif jname == DICE_WRIST_JOINT_NAME:
+            effort, vel, damp, fric = dp.wrist_effort_nm, dp.wrist_velocity_rps, dp.wrist_damping, dp.wrist_friction
+        elif jname in (DICE_CLAMP_LEFT_JOINT_NAME, DICE_CLAMP_RIGHT_JOINT_NAME):
+            effort, vel, damp, fric = dp.clamp_effort_n, dp.clamp_velocity_mps, dp.clamp_damping, dp.clamp_friction
+        elif jname in (SAKURA_LEFT_LIFT_JOINT, SAKURA_RIGHT_LIFT_JOINT):
+            effort, vel, damp, fric = sp.lift_effort_n, sp.lift_velocity_mps, sp.lift_damping, sp.lift_friction
+        elif jname in (SAKURA_LEFT_SLIDE_JOINT, SAKURA_RIGHT_SLIDE_JOINT):
+            effort, vel, damp, fric = sp.slide_effort_n, sp.slide_velocity_mps, sp.slide_damping, sp.slide_friction
+        else:
+            effort, vel, damp, fric = sp.fork_effort_n, sp.fork_velocity_mps, sp.fork_damping, sp.fork_friction
+
+        axis = joint.find("axis")
+        if axis is not None:
+            limit = axis.find("limit")
+            if limit is None:
+                limit = ET.SubElement(axis, "limit")
+            for tag, val in (("effort", effort), ("velocity", vel)):
+                el = limit.find(tag)
+                if el is None:
+                    el = ET.SubElement(limit, tag)
+                el.text = f"{val:.6f}"
+            dyn = axis.find("dynamics")
+            if dyn is None:
+                dyn = ET.SubElement(axis, "dynamics")
+            for tag, val in (("damping", damp), ("friction", fric)):
+                el = dyn.find(tag)
+                if el is None:
+                    el = ET.SubElement(dyn, tag)
+                el.text = f"{val:.6f}"
+
+    jsp = ET.SubElement(
+        model,
+        "plugin",
+        {
+            "filename": "ignition-gazebo-joint-state-publisher-system",
+            "name": "ignition::gazebo::systems::JointStatePublisher",
+        },
+    )
+    for jn in ALL_MATCH_ACTIVE_JOINTS:
+        ET.SubElement(jsp, "joint_name").text = jn
+    ET.SubElement(jsp, "topic").text = JOINT_STATE_TOPIC
+
+    def _add_pos_controller(
+        joint_name: str,
+        p_gain: float,
+        i_gain: float,
+        d_gain: float,
+        effort: float,
+        init_pos: float,
+        i_max: float = 1.0,
+    ) -> None:
+        pl = ET.SubElement(
+            model,
+            "plugin",
+            {
+                "filename": "ignition-gazebo-joint-position-controller-system",
+                "name": "ignition::gazebo::systems::JointPositionController",
+            },
+        )
+        ET.SubElement(pl, "joint_name").text = joint_name
+        ET.SubElement(pl, "topic").text = joint_cmd_topic(joint_name)
+        ET.SubElement(pl, "p_gain").text = f"{p_gain:.6f}"
+        ET.SubElement(pl, "i_gain").text = f"{i_gain:.6f}"
+        ET.SubElement(pl, "d_gain").text = f"{d_gain:.6f}"
+        ET.SubElement(pl, "i_max").text = f"{i_max:.6f}"
+        ET.SubElement(pl, "i_min").text = f"{-i_max:.6f}"
+        ET.SubElement(pl, "cmd_max").text = f"{effort:.6f}"
+        ET.SubElement(pl, "cmd_min").text = f"{-effort:.6f}"
+        ET.SubElement(pl, "initial_position").text = f"{init_pos:.6f}"
+
+    # 4 Rear Dice Joints
+    _add_pos_controller(
+        DICE_LIFT_JOINT_NAME, dp.lift_p_gain, dp.lift_i_gain, dp.lift_d_gain,
+        dp.lift_effort_n, dp.stowed_lift_m, i_max=dp.lift_i_max,
+    )
+    _add_pos_controller(
+        DICE_WRIST_JOINT_NAME, dp.wrist_p_gain, dp.wrist_i_gain, dp.wrist_d_gain,
+        dp.wrist_effort_nm, 0.0, i_max=dp.wrist_i_max,
+    )
+    for jn in (DICE_CLAMP_LEFT_JOINT_NAME, DICE_CLAMP_RIGHT_JOINT_NAME):
+        _add_pos_controller(
+            jn, dp.clamp_p_gain, dp.clamp_i_gain, dp.clamp_d_gain,
+            dp.clamp_effort_n, dp.clamp_nominal_m,
+        )
+
+    # 10 Dual-Side Sakura Joints (Left +Y & Right -Y)
+    for lift_j, slide_j, fork_js in (
+        (SAKURA_LEFT_LIFT_JOINT, SAKURA_LEFT_SLIDE_JOINT, SAKURA_LEFT_FORK_JOINTS),
+        (SAKURA_RIGHT_LIFT_JOINT, SAKURA_RIGHT_SLIDE_JOINT, SAKURA_RIGHT_FORK_JOINTS),
+    ):
+        _add_pos_controller(
+            lift_j, sp.lift_p_gain, sp.lift_i_gain, sp.lift_d_gain,
+            sp.lift_effort_n, sp.carry_lift_m, i_max=sp.lift_i_max,
+        )
+        _add_pos_controller(
+            slide_j, sp.slide_p_gain, sp.slide_i_gain, sp.slide_d_gain,
+            sp.slide_effort_n, sp.carry_slide_m,
+        )
+        for fj in fork_js:
+            _add_pos_controller(
+                fj, sp.fork_p_gain, sp.fork_i_gain, sp.fork_d_gain,
+                sp.fork_effort_n, sp.fork_hold_m,
+            )
+
+    return ET.tostring(model, encoding="unicode")
+
+
+def build_full_match_cad_robot_sdf(
+    params: FullMatchParams,
+    *,
+    cad_build_dir: Path = DEFAULT_CAD_BUILD_DIR,
+    urdf_xacro_path: Path = CAD_URDF_XACRO,
+    base_env: Mapping[str, str] | None = None,
+) -> str:
+    """Expand `harurobo_cad.urdf.xacro` -> URDF -> Ignition SDF and inject match plugins."""
+    resolved_cad = Path(cad_build_dir).resolve()
+    if not (resolved_cad / "inertial_params.xacro").is_file():
+        raise FileNotFoundError(
+            f"CAD build directory missing inertial_params.xacro: {resolved_cad}. "
+            "Run `python3 -m cad.export --output-dir cad/build` first."
+        )
+    env = dict(os.environ if base_env is None else base_env)
+
+    with tempfile.TemporaryDirectory(prefix="harurobo_full_match_sdf_") as tmpdir:
+        urdf_path = Path(tmpdir) / "harurobo_cad.urdf"
+        xacro_proc = subprocess.run(
+            [
+                "xacro",
+                str(Path(urdf_xacro_path).resolve()),
+                f"cad_build_dir:={resolved_cad}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            env=env,
+        )
+        if xacro_proc.returncode != 0:
+            raise RuntimeError(f"xacro failed (rc={xacro_proc.returncode}):\n{xacro_proc.stderr}")
+        urdf_path.write_text(xacro_proc.stdout, encoding="utf-8")
+
+        sdf_proc = subprocess.run(
+            ["ign", "sdf", "-p", str(urdf_path)],
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            env=env,
+        )
+        if sdf_proc.returncode != 0:
+            raise RuntimeError(f"ign sdf -p failed (rc={sdf_proc.returncode}):\n{sdf_proc.stderr}")
+
+    return inject_full_match_control_plugins(sdf_proc.stdout, params)
+
+
+def generate_full_match_world_sdf(
+    robot_model_sdf: str,
+    params: FullMatchParams,
+    *,
+    dice_initial_rpy: tuple[float, float, float] | None = None,
+    real_time_factor: float = 1.0,
+) -> str:
+    """Generate official 7.0 m x 7.0 m SAKURA AVENUE full-field SDF for Phase A match."""
+    rpy = (
+        dice_initial_rpy
+        if dice_initial_rpy is not None
+        else STANDARD_DICE_SCENARIOS[params.dice_scenario]
+    )
+
+    floor_box = BoxSpec(
+        "floor",
+        0.0,
+        FIELD_SIZE_M,
+        0.0,
+        FIELD_SIZE_M,
+        -FLOOR_THICKNESS_M,
+        0.0,
+        FLOOR_RGBA,
+        collidable=True,
+    )
+    all_boxes = [floor_box, *build_wood_frame_boxes(), *build_marking_boxes()]
+    field_elements_xml = "\n".join(_render_box_xml(b) for b in all_boxes)
+
+    # 1. Red Sponge Dice (150 mm cube with visual face markers)
+    dx, dy = RED_DICE_SQUARE.center
+    dice_xml = render_sponge_dice_sdf(
+        DICE_MODEL_NAME,
+        dx,
+        dy,
+        DICE_REST_Z_M + 0.001,
+        rpy[0],
+        rpy[1],
+        rpy[2],
+        params.dice_params,
+    )
+
+    # 2. Six 3-tier Sakura Bottles inside RED_SAKURA_ZONE (2 x 3-bottle 82 mm-pitch racks)
+    sp = params.sakura_params
+    sakura_models_xml = "\n".join(
+        render_three_tier_bottle_sdf(
+            name,
+            bx,
+            by,
+            0.0005,
+            body_radius_m=SAKURA_BODY_R_M,
+            body_height_m=SAKURA_BODY_H_M,
+            neck_radius_m=SAKURA_NECK_R_M,
+            neck_height_m=SAKURA_NECK_H_M,
+            cap_radius_m=SAKURA_CAP_R_M,
+            cap_height_m=SAKURA_CAP_H_M,
+            mass_kg=SAKURA_MASS_KG,
+            com_z_m=SAKURA_COM_Z_M,
+            rgba=SAKURA_RGBA,
+            mu=sp.bottle_mu,
+            restitution=sp.bottle_restitution,
+        )
+        for name, bx, by in build_sakura_pickup_placements()
+    )
+
+    # 3. Three official Red Weed Bottles in Red Weed Zone (verified upright & undisturbed)
+    weed_spec = OBJECT_SPECS["weed_bottle"]
+    weed_models_xml = "\n".join(
+        _render_object_model_xml(
+            ObjectPlacement(
+                name=wname,
+                court="red",
+                kind="weed_bottle",
+                x=RED_WEED_ZONE_CENTER_X,
+                y=wy,
+                z=weed_spec.spawn_z,
+            )
+        )
+        for wname, wy in zip(WEED_BOTTLE_NAMES, RED_WEED_BOTTLE_Y)
+    )
+
+    update_rate = (
+        int(round(real_time_factor / params.physics_step_sec))
+        if real_time_factor > 0.0
+        else 0
+    )
+
+    return f"""<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="{WORLD_NAME}">
+    <physics name="full_match_dart" type="dart">
+      <max_step_size>{params.physics_step_sec:.6f}</max_step_size>
+      <real_time_factor>{real_time_factor:.4f}</real_time_factor>
+      <real_time_update_rate>{update_rate}</real_time_update_rate>
+    </physics>
+
+    <plugin
+      filename="ignition-gazebo-physics-system"
+      name="ignition::gazebo::systems::Physics">
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-user-commands-system"
+      name="ignition::gazebo::systems::UserCommands">
+    </plugin>
+    <plugin
+      filename="ignition-gazebo-scene-broadcaster-system"
+      name="ignition::gazebo::systems::SceneBroadcaster">
+    </plugin>
+
+    <gui fullscreen="0">
+      <plugin filename="GzScene3D" name="3D View">
+        <ignition-gui>
+          <title>3D View</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="string" key="state">docked</property>
+        </ignition-gui>
+        <engine>ogre2</engine>
+        <scene>scene</scene>
+        <ambient_light>0.45 0.45 0.45</ambient_light>
+        <background_color>0.78 0.85 0.92</background_color>
+        <camera_pose>-1.8 3.2 5.6 0 0.88 0.05</camera_pose>
+      </plugin>
+      <plugin filename="WorldControl" name="World control">
+        <ignition-gui>
+          <title>World control</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="bool" key="resizable">false</property>
+          <property type="double" key="height">72</property>
+          <property type="double" key="width">121</property>
+          <property type="double" key="z">1</property>
+          <property type="string" key="state">floating</property>
+          <anchors target="3D View">
+            <line own="left" target="left"/>
+            <line own="bottom" target="bottom"/>
+          </anchors>
+        </ignition-gui>
+        <play_pause>true</play_pause>
+        <step>true</step>
+        <start_paused>false</start_paused>
+      </plugin>
+      <plugin filename="WorldStats" name="World stats">
+        <ignition-gui>
+          <title>World stats</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="bool" key="resizable">false</property>
+          <property type="double" key="height">110</property>
+          <property type="double" key="width">290</property>
+          <property type="double" key="z">1</property>
+          <property type="string" key="state">floating</property>
+          <anchors target="3D View">
+            <line own="right" target="right"/>
+            <line own="bottom" target="bottom"/>
+          </anchors>
+        </ignition-gui>
+        <sim_time>true</sim_time>
+        <real_time>true</real_time>
+        <real_time_factor>true</real_time_factor>
+        <iterations>true</iterations>
+      </plugin>
+    </gui>
+
+    <gravity>0 0 -9.81</gravity>
+
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>3.5 3.5 10 0 0 0</pose>
+      <diffuse>0.85 0.85 0.85 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.3 0.1 -0.95</direction>
+    </light>
+
+    <model name="field">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="field_link">
+{field_elements_xml}
+      </link>
+    </model>
+
+{robot_model_sdf}
+
+{dice_xml}
+
+{sakura_models_xml}
+
+{weed_models_xml}
+  </world>
+</sdf>
+"""
+
+
+# =============================================================================
+# WorldSnapshot Conversion, Referee Evaluation & Reporting
+# =============================================================================
+@dataclass(frozen=True)
+class RecordedFrame:
+    """Single telemetry frame sampled from Gazebo for Referee evaluation."""
+
+    sim_time: float
+    phase: str
+    robot: ObjectPose
+    dice: ObjectPose | None
+    sakura_poses: dict[str, ObjectPose]
+    weed_poses: dict[str, ObjectPose]
+    slide_left_m: float
+    slide_right_m: float
+    mankai_declared: bool
+
+
+@dataclass(frozen=True)
+class PhaseTimingEntry:
+    """Observed start/end/duration for one match phase."""
+
+    phase: str
+    start_s: float
+    end_s: float
+    duration_s: float
+
+
+@dataclass(frozen=True)
+class SakuraBottleSummary:
+    """Final physical placement diagnostics for one sakura bottle."""
+
+    name: str
+    final_x_m: float
+    final_y_m: float
+    final_bottom_z_m: float
+    final_tilt_deg: float
+    common_zone: int | None
+    upright_grounded: bool
+
+
+@dataclass(frozen=True)
+class FullMatchReport:
+    """End-to-end Phase A autonomous match report (Referee + physical diagnostics)."""
+
+    dice_scenario: str
+    passed: bool
+    referee_passed: bool
+    total_score: int
+    expected_score: int
+    scores: dict[str, int]
+    violation_count: int
+    violation_codes: tuple[str, ...]
+    area2_entered: bool
+    initial_dice_face: int | None
+    final_dice_face: int | None
+    dice_changed: bool
+    dice_final_tilt_deg: float
+    sakura_placed_count: int
+    sakura_placed_zones: tuple[int, ...]
+    gobuzaki_achieved: bool
+    mankai_achieved: bool
+    mankai_topic_published: bool
+    mankai_topic_received: bool
+    mankai_declared: bool
+    mankai_declared_time_s: float | None
+    own_weeds_grounded_count: int
+    match_duration_s: float
+    timed_out: bool
+    fatal_errors: tuple[str, ...]
+    failure_reasons: tuple[str, ...]
+    phase_timeline: tuple[PhaseTimingEntry, ...]
+    sakura_bottles: tuple[SakuraBottleSummary, ...]
+    referee_dict: dict[str, Any]
+
+
+def _robot_world_aabb(
+    robot: ObjectPose,
+    slide_left_m: float,
+    slide_right_m: float,
+) -> tuple[float, float, float, float, float, float]:
+    """Compute conservative world-frame AABB (min_x, max_x, min_y, max_y, min_z, max_z)."""
+    # Robot local extents: lower frame +-0.226 m; stowed hands +-0.280 m; extended hand up to +0.480 m
+    x_pos = 0.240
+    x_neg = -0.340  # includes stowed rear dice mechanism
+    y_pos = max(0.280, SAKURA_BASE_BOTTLE_Y_M + slide_left_m + 0.045) if slide_left_m > 0.005 else 0.280
+    y_neg = -(max(0.280, SAKURA_BASE_BOTTLE_Y_M + slide_right_m + 0.045) if slide_right_m > 0.005 else 0.280)
+
+    cy, sy = math.cos(robot.yaw), math.sin(robot.yaw)
+    corners_w = [
+        (robot.x + lx * cy - ly * sy, robot.y + lx * sy + ly * cy)
+        for lx in (x_neg, x_pos)
+        for ly in (y_neg, y_pos)
+    ]
+    xs = [c[0] for c in corners_w]
+    ys = [c[1] for c in corners_w]
+    return (min(xs), max(xs), min(ys), max(ys), 0.0, 0.650)
+
+
+def build_referee_snapshots(frames: Sequence[RecordedFrame]) -> list[WorldSnapshot]:
+    """Convert recorded Gazebo frames into `sim.referee.models.WorldSnapshot` sequence."""
+    snapshots: list[WorldSnapshot] = []
+    prev_dice: ObjectPose | None = None
+
+    for fr in frames:
+        min_x, max_x, min_y, max_y, min_z, max_z = _robot_world_aabb(
+            fr.robot, fr.slide_left_m, fr.slide_right_m
+        )
+        robot_state = RobotState(
+            x=fr.robot.x,
+            y=fr.robot.y,
+            z=fr.robot.z,
+            yaw=fr.robot.yaw,
+            size_x=max_x - min_x,
+            size_y=max_y - min_y,
+            size_z=max_z - min_z,
+            bbox_min_x=min_x,
+            bbox_max_x=max_x,
+            bbox_min_y=min_y,
+            bbox_max_y=max_y,
+            bbox_min_z=min_z,
+            bbox_max_z=max_z,
+            mankai_declared=fr.mankai_declared,
+        )
+
+        bottles: list[BottleState] = []
+        for bname, bp in sorted(fr.sakura_poses.items()):
+            tilt_rad = math.radians(bottle_tilt_deg(bp.roll, bp.pitch))
+            # 3-tier sakura bottle origin is at base -> convert to geometric center Z
+            center_z = bp.z + 0.5 * SAKURA_TOTAL_H_M * math.cos(tilt_rad)
+            grasped = bp.z > 0.025
+            bottles.append(
+                BottleState(
+                    name=bname,
+                    court="red",
+                    kind="sakura_bottle",
+                    x=bp.x,
+                    y=bp.y,
+                    z=center_z,
+                    tilt_rad=tilt_rad,
+                    grasped=grasped,
+                    grasped_by="red" if grasped else None,
+                )
+            )
+        for wname, wp in sorted(fr.weed_poses.items()):
+            tilt_rad = math.radians(bottle_tilt_deg(wp.roll, wp.pitch))
+            bottles.append(
+                BottleState(
+                    name=wname,
+                    court="red",
+                    kind="weed_bottle",
+                    x=wp.x,
+                    y=wp.y,
+                    z=wp.z,
+                    tilt_rad=tilt_rad,
+                    grasped=False,
+                )
+            )
+
+        dice_tuple: tuple[DiceState, ...] = ()
+        if fr.dice is not None:
+            face, tilt_deg = dice_top_face_and_tilt_deg(
+                fr.dice.roll, fr.dice.pitch, fr.dice.yaw
+            )
+            lin_v = 0.0
+            ang_v = 0.0
+            if prev_dice is not None and (fr.dice.sim_time - prev_dice.sim_time) > 1e-3:
+                dt = fr.dice.sim_time - prev_dice.sim_time
+                lin_v = math.sqrt(
+                    (fr.dice.x - prev_dice.x) ** 2
+                    + (fr.dice.y - prev_dice.y) ** 2
+                    + (fr.dice.z - prev_dice.z) ** 2
+                ) / dt
+                ang_v = math.sqrt(
+                    _wrap_angle(fr.dice.roll - prev_dice.roll) ** 2
+                    + _wrap_angle(fr.dice.pitch - prev_dice.pitch) ** 2
+                    + _wrap_angle(fr.dice.yaw - prev_dice.yaw) ** 2
+                ) / dt
+            prev_dice = fr.dice
+            dice_tuple = (
+                DiceState(
+                    court="red",
+                    x=fr.dice.x,
+                    y=fr.dice.y,
+                    z=fr.dice.z,
+                    top_face=face,
+                    tilt_rad=math.radians(tilt_deg),
+                    linear_speed=lin_v,
+                    angular_speed=ang_v,
+                ),
+            )
+
+        snapshots.append(
+            WorldSnapshot(
+                time_s=fr.sim_time,
+                robot=robot_state,
+                bottles=tuple(bottles),
+                dice=dice_tuple,
+            )
+        )
+
+    return snapshots
+
+
+def evaluate_full_match_telemetry(
+    *,
+    dice_scenario: str,
+    frames: Sequence[RecordedFrame],
+    mankai_topic_published: bool,
+    mankai_topic_received: bool,
+    mankai_declared_time_s: float | None,
+    timed_out: bool,
+    fatal_errors: Sequence[str],
+    referee_config: RefereeConfig | None = None,
+) -> tuple[FullMatchReport, RefereeResult | None]:
+    """Evaluate recorded full-match telemetry via `sim/referee/` and build structured report."""
+    expected_score = (
+        SCORE_AREA2_ENTRY
+        + SCORE_DICE_CHANGED
+        + 6 * SCORE_SAKURA_PLACEMENT
+        + SCORE_GOBUZAKI_BONUS
+        + SCORE_MANKAI_BONUS
+    )  # 480 pts
+
+    failures: list[str] = []
+    if timed_out:
+        failures.append("Match simulation timed out before completion")
+    if fatal_errors:
+        failures.append(f"Fatal Gazebo log errors: {len(fatal_errors)}")
+
+    if not frames:
+        failures.append("No telemetry frames recorded")
+        empty_report = FullMatchReport(
+            dice_scenario=dice_scenario,
+            passed=False,
+            referee_passed=False,
+            total_score=0,
+            expected_score=expected_score,
+            scores={},
+            violation_count=0,
+            violation_codes=(),
+            area2_entered=False,
+            initial_dice_face=None,
+            final_dice_face=None,
+            dice_changed=False,
+            dice_final_tilt_deg=90.0,
+            sakura_placed_count=0,
+            sakura_placed_zones=(),
+            gobuzaki_achieved=False,
+            mankai_achieved=False,
+            mankai_topic_published=mankai_topic_published,
+            mankai_topic_received=mankai_topic_received,
+            mankai_declared=False,
+            mankai_declared_time_s=mankai_declared_time_s,
+            own_weeds_grounded_count=0,
+            match_duration_s=0.0,
+            timed_out=timed_out,
+            fatal_errors=tuple(fatal_errors),
+            failure_reasons=tuple(failures),
+            phase_timeline=(),
+            sakura_bottles=(),
+            referee_dict={},
+        )
+        return (empty_report, None)
+
+    cfg = referee_config or RefereeConfig(team="red")
+    snapshots = build_referee_snapshots(frames)
+    ref_result = evaluate_run(snapshots, cfg)
+
+    # Phase timeline observed from frames
+    phase_order: list[str] = []
+    phase_starts: dict[str, float] = {}
+    phase_ends: dict[str, float] = {}
+    for fr in frames:
+        if fr.phase not in phase_starts:
+            phase_order.append(fr.phase)
+            phase_starts[fr.phase] = fr.sim_time
+        phase_ends[fr.phase] = fr.sim_time
+    timeline = tuple(
+        PhaseTimingEntry(
+            phase=ph,
+            start_s=round(phase_starts[ph], 3),
+            end_s=round(phase_ends[ph], 3),
+            duration_s=round(max(0.0, phase_ends[ph] - phase_starts[ph]), 3),
+        )
+        for ph in phase_order
+    )
+
+    final_frame = frames[-1]
+    dice_final_tilt = (
+        dice_top_face_and_tilt_deg(final_frame.dice.roll, final_frame.dice.pitch, final_frame.dice.yaw)[1]
+        if final_frame.dice is not None
+        else 90.0
+    )
+
+    sakura_summaries: list[SakuraBottleSummary] = []
+    for bname in SAKURA_TARGET_BOTTLE_NAMES:
+        bp = final_frame.sakura_poses.get(bname)
+        if bp is None:
+            sakura_summaries.append(SakuraBottleSummary(bname, 0.0, 0.0, 0.0, 90.0, None, False))
+            continue
+        tilt_deg = bottle_tilt_deg(bp.roll, bp.pitch)
+        upright_grounded = (abs(bp.z) <= cfg.bottle_ground_z_tolerance_m) and (
+            math.radians(tilt_deg) <= cfg.bottle_upright_max_tilt_rad
+        )
+        cz: int | None = None
+        if upright_grounded:
+            for zidx, zone in COMMON_ZONES.items():
+                if zone.contains(bp.x, bp.y, margin=-SAKURA_BODY_R_M):
+                    cz = zidx
+                    break
+        sakura_summaries.append(
+            SakuraBottleSummary(
+                name=bname,
+                final_x_m=round(bp.x, 4),
+                final_y_m=round(bp.y, 4),
+                final_bottom_z_m=round(bp.z, 4),
+                final_tilt_deg=round(tilt_deg, 2),
+                common_zone=cz,
+                upright_grounded=upright_grounded,
+            )
+        )
+
+    if not ref_result.passed:
+        failures.append(
+            f"Referee violations detected ({len(ref_result.violations)}): "
+            f"{[c.value for c in ref_result.violation_codes]}"
+        )
+    if ref_result.final_dice_face != 6 or not ref_result.dice_changed:
+        failures.append(
+            f"Dice change to face 6 failed (init={ref_result.initial_dice_face}, "
+            f"final={ref_result.final_dice_face}, changed={ref_result.dice_changed})"
+        )
+    if ref_result.sakura_placed_count != 6:
+        failures.append(f"Expected 6 sakura bottles placed, got {ref_result.sakura_placed_count}")
+    if not ref_result.gobuzaki_achieved:
+        failures.append("Gobuzaki (5+ zones) not achieved")
+    if not ref_result.mankai_achieved:
+        failures.append("Mankai (Zone 12 after Gobuzaki) not achieved")
+    if not mankai_topic_received or not ref_result.mankai_declared:
+        failures.append(
+            f"Mankai declaration not accepted (published={mankai_topic_published}, "
+            f"received={mankai_topic_received}, referee_declared={ref_result.mankai_declared})"
+        )
+    if ref_result.total_score != expected_score:
+        failures.append(f"Expected score {expected_score} pts, got {ref_result.total_score} pts")
+
+    passed = len(failures) == 0
+
+    report = FullMatchReport(
+        dice_scenario=dice_scenario,
+        passed=passed,
+        referee_passed=ref_result.passed,
+        total_score=ref_result.total_score,
+        expected_score=expected_score,
+        scores=ref_result.scores.to_dict(),
+        violation_count=len(ref_result.violations),
+        violation_codes=tuple(c.value for c in ref_result.violation_codes),
+        area2_entered=ref_result.area2_entered,
+        initial_dice_face=ref_result.initial_dice_face,
+        final_dice_face=ref_result.final_dice_face,
+        dice_changed=ref_result.dice_changed,
+        dice_final_tilt_deg=round(dice_final_tilt, 2),
+        sakura_placed_count=ref_result.sakura_placed_count,
+        sakura_placed_zones=ref_result.sakura_placed_zones,
+        gobuzaki_achieved=ref_result.gobuzaki_achieved,
+        mankai_achieved=ref_result.mankai_achieved,
+        mankai_topic_published=mankai_topic_published,
+        mankai_topic_received=mankai_topic_received,
+        mankai_declared=ref_result.mankai_declared,
+        mankai_declared_time_s=(
+            round(mankai_declared_time_s, 3) if mankai_declared_time_s is not None else None
+        ),
+        own_weeds_grounded_count=ref_result.own_weeds_grounded_count,
+        match_duration_s=round(ref_result.duration_s, 3),
+        timed_out=timed_out,
+        fatal_errors=tuple(fatal_errors),
+        failure_reasons=tuple(failures),
+        phase_timeline=timeline,
+        sakura_bottles=tuple(sakura_summaries),
+        referee_dict=ref_result.to_dict(),
+    )
+    return (report, ref_result)
+
+
+def render_full_match_report_markdown(
+    report: FullMatchReport,
+    ref_result: RefereeResult | None = None,
+) -> str:
+    """Render concise Markdown summary with score, timeline, and bottle diagnostics."""
+    status = "PASS" if report.passed else "FAIL"
+    zones_str = ", ".join(str(z) for z in report.sakura_placed_zones) or "none"
+    mankai_time = (
+        f"{report.mankai_declared_time_s:.2f} s"
+        if report.mankai_declared_time_s is not None
+        else "N/A"
+    )
+    lines = [
+        "## Full-Field Phase A Autonomous Match Report",
+        "",
+        f"- **Result**: `{status}` | **Total Score**: **{report.total_score} / {report.expected_score} pts** | "
+        f"**Match Duration**: `{report.match_duration_s:.2f} s`",
+        f"- **Dice**: `{report.dice_scenario}` ({report.initial_dice_face} -> {report.final_dice_face}, "
+        f"tilt `{report.dice_final_tilt_deg:.2f}°`, score `+{report.scores.get('dice_change', 0)} pt`)",
+        f"- **Sakura Placement**: `{report.sakura_placed_count}/6` (zones: `{zones_str}`, "
+        f"Gobuzaki: `{'Yes' if report.gobuzaki_achieved else 'No'}`, "
+        f"Mankai: `{'Yes' if report.mankai_achieved else 'No'}`)",
+        f"- **Mankai ROS Topic (`{MANKAI_DECLARATION_TOPIC}`)**: "
+        f"published=`{report.mankai_topic_published}`, received=`{report.mankai_topic_received}`, "
+        f"accepted=`{report.mankai_declared}` at `{mankai_time}`",
+        f"- **Violations**: `{report.violation_count}` (`{', '.join(report.violation_codes) or 'none'}`) | "
+        f"**Own Weeds Grounded**: `{report.own_weeds_grounded_count}/3`",
+        "",
+        "### Phase Timeline",
+        "| Phase | Start (s) | End (s) | Duration (s) |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for entry in report.phase_timeline:
+        lines.append(
+            f"| `{entry.phase}` | {entry.start_s:.2f} | {entry.end_s:.2f} | {entry.duration_s:.2f} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "### Sakura Bottle Final Placements",
+            "| Bottle | X (m) | Y (m) | Bottom Z (m) | Tilt (deg) | Common Zone | Upright |",
+            "| --- | ---: | ---: | ---: | ---: | :---: | :---: |",
+        ]
+    )
+    for b in report.sakura_bottles:
+        zone_lbl = f"Zone {b.common_zone}" if b.common_zone is not None else "-"
+        lines.append(
+            f"| `{b.name}` | {b.final_x_m:.3f} | {b.final_y_m:.3f} | "
+            f"{b.final_bottom_z_m:.4f} | {b.final_tilt_deg:.2f}° | {zone_lbl} | "
+            f"{'YES' if b.upright_grounded else 'NO'} |"
+        )
+
+    if report.failure_reasons:
+        lines.extend(["", "### Failure Reasons"])
+        for reason in report.failure_reasons:
+            lines.append(f"- {reason}")
+
+    if ref_result is not None:
+        lines.extend(["", format_referee_markdown(ref_result, title="Referee Automated Score Breakdown")])
+
+    return "\n".join(lines) + "\n"
+
+
+def write_full_match_reports(
+    report: FullMatchReport,
+    ref_result: RefereeResult | None,
+    output_dir: Path,
+) -> tuple[Path, Path]:
+    """Write `full_match_report.json` and `full_match_report.md` into `output_dir`."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    json_path = output_dir / "full_match_report.json"
+    md_path = output_dir / "full_match_report.md"
+    json_path.write_text(
+        json.dumps(asdict(report), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    md_path.write_text(render_full_match_report_markdown(report, ref_result), encoding="utf-8")
+    return (json_path, md_path)
+
+
+# =============================================================================
+# Gazebo Fortress Full-Field Match Runner (Headless CI & Real-Time `--gui`)
+# =============================================================================
+def _terminate_process(proc: subprocess.Popen[str] | None) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=4.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=3.0)
+
+
+def run_full_match(
+    params: FullMatchParams | None = None,
+    *,
+    dice_initial_rpy: tuple[float, float, float] | None = None,
+    cad_build_dir: Path = DEFAULT_CAD_BUILD_DIR,
+    timeout_sec: float = 260.0,
+    base_env: Mapping[str, str] | None = None,
+    gui: bool = False,
+    hold_gui: bool = True,
+    real_time_factor: float = 1.0,
+    output_dir: Path | None = None,
+) -> tuple[FullMatchReport, RefereeResult | None]:
+    """Run the full-field Phase A autonomous match in Gazebo Fortress (headless or GUI)."""
+    if shutil.which("ign") is None:
+        raise RuntimeError("Gazebo Fortress (`ign`) is not installed in this environment")
+
+    import rclpy
+    from geometry_msgs.msg import Twist
+    from std_msgs.msg import Bool, Float64
+
+    cfg = params or FullMatchParams()
+    plan = build_full_match_plan(cfg, dice_initial_rpy=dice_initial_rpy)
+    robot_sdf = build_full_match_cad_robot_sdf(
+        cfg,
+        cad_build_dir=cad_build_dir,
+        base_env=base_env,
+    )
+    world_sdf_text = generate_full_match_world_sdf(
+        robot_sdf,
+        cfg,
+        dice_initial_rpy=dice_initial_rpy,
+        real_time_factor=real_time_factor,
+    )
+
+    with tempfile.TemporaryDirectory(prefix="harurobo_full_match_") as tmpdir:
+        world_path = Path(tmpdir) / f"{WORLD_NAME}.sdf"
+        world_path.write_text(world_sdf_text, encoding="utf-8")
+
+        env = build_gazebo_env(world_path, base_env=base_env)
+        unique_id = uuid.uuid4().hex[:8]
+        env["IGN_PARTITION"] = f"harurobo_match_{unique_id}"
+        domain_id = 30 + (int(unique_id[:4], 16) % 60)
+        env["ROS_DOMAIN_ID"] = str(domain_id)
+        os.environ["ROS_DOMAIN_ID"] = str(domain_id)
+
+        localization = GroundTruthLocalization()
+        lock = threading.Lock()
+        stop_event = threading.Event()
+        sim_time_reached = 0.0
+        latest_robot: ObjectPose | None = None
+        latest_dice: ObjectPose | None = None
+        latest_sakura: dict[str, ObjectPose] = {}
+        latest_weeds: dict[str, ObjectPose] = {}
+
+        sakura_set = set(SAKURA_TARGET_BOTTLE_NAMES)
+        weed_set = set(WEED_BOTTLE_NAMES)
+
+        bridge_cmd = [
+            "ros2",
+            "run",
+            "ros_gz_bridge",
+            "parameter_bridge",
+            f"{ROBOT_CMD_VEL_TOPIC}@geometry_msgs/msg/Twist]ignition.msgs.Twist",
+            *[
+                f"{topic}@std_msgs/msg/Float64]ignition.msgs.Double"
+                for topic in ALL_MATCH_JOINT_CMD_TOPICS.values()
+            ],
+        ]
+
+        gz_cmd = ["ign", "gazebo", "-r", "-v", "2", str(world_path)]
+        if not gui:
+            gz_cmd.insert(2, "-s")
+
+        recorded_frames: list[RecordedFrame] = []
+        mankai_topic_published = False
+        mankai_topic_received = False
+        mankai_declared_time_s: float | None = None
+        timed_out = False
+
+        with (
+            tempfile.TemporaryFile(mode="w+", encoding="utf-8") as gz_log,
+            tempfile.TemporaryFile(mode="w+", encoding="utf-8") as bridge_log,
+        ):
+            gz_proc = subprocess.Popen(
+                gz_cmd,
+                stdout=gz_log,
+                stderr=subprocess.STDOUT,
+                text=True,
+                env=env,
+            )
+            bridge_proc = subprocess.Popen(
+                bridge_cmd,
+                stdout=bridge_log,
+                stderr=subprocess.STDOUT,
+                text=True,
+                env=env,
+            )
+            pose_proc = subprocess.Popen(
+                ["stdbuf", "-oL", "ign", "topic", "-e", "-t", DYNAMIC_POSE_TOPIC],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                env=env,
+            )
+
+            def _pose_reader() -> None:
+                nonlocal sim_time_reached, latest_robot, latest_dice
+                parser = PoseVStreamParser()
+                assert pose_proc.stdout is not None
+                for raw_line in pose_proc.stdout:
+                    if stop_event.is_set():
+                        break
+                    frame = parser.feed_line(raw_line)
+                    if frame is None:
+                        continue
+                    with lock:
+                        if frame.sim_time > sim_time_reached:
+                            sim_time_reached = frame.sim_time
+                        if ROBOT_MODEL_NAME in frame.poses:
+                            latest_robot = frame.poses[ROBOT_MODEL_NAME]
+                            localization.update_from_object_pose(latest_robot)
+                        if DICE_MODEL_NAME in frame.poses:
+                            latest_dice = frame.poses[DICE_MODEL_NAME]
+                        for sname in sakura_set:
+                            if sname in frame.poses:
+                                latest_sakura[sname] = frame.poses[sname]
+                        for wname in weed_set:
+                            if wname in frame.poses:
+                                latest_weeds[wname] = frame.poses[wname]
+
+            pose_thread = threading.Thread(target=_pose_reader, daemon=True)
+            pose_thread.start()
+
+            rclpy_inited = False
+            ctrl_node = None
+            referee_node = None
+            sim_t0: float | None = None
+            last_record_t = -1.0
+
+            try:
+                if not rclpy.ok():
+                    rclpy.init()
+                    rclpy_inited = True
+                ctrl_node = rclpy.create_node(f"full_match_ctrl_{unique_id}")
+                referee_node = rclpy.create_node(f"full_match_referee_{unique_id}")
+
+                pub_vel = ctrl_node.create_publisher(Twist, ROBOT_CMD_VEL_TOPIC, 10)
+                pub_joints = {
+                    jn: ctrl_node.create_publisher(Float64, topic, 10)
+                    for jn, topic in ALL_MATCH_JOINT_CMD_TOPICS.items()
+                }
+                pub_mankai = ctrl_node.create_publisher(Bool, MANKAI_DECLARATION_TOPIC, 10)
+
+                def _on_mankai_msg(msg: Bool) -> None:
+                    nonlocal mankai_topic_received, mankai_declared_time_s
+                    if msg.data and not mankai_topic_received:
+                        mankai_topic_received = True
+                        with lock:
+                            cur_t = sim_time_reached
+                        if sim_t0 is not None:
+                            mankai_declared_time_s = max(0.0, cur_t - sim_t0)
+
+                referee_node.create_subscription(
+                    Bool, MANKAI_DECLARATION_TOPIC, _on_mankai_msg, 10
+                )
+
+                deadline = time.monotonic() + timeout_sec
+                while True:
+                    if gz_proc.poll() is not None:
+                        break
+                    if time.monotonic() >= deadline:
+                        timed_out = True
+                        break
+
+                    rclpy.spin_once(referee_node, timeout_sec=0.0)
+                    rclpy.spin_once(ctrl_node, timeout_sec=0.0)
+
+                    robot_pose_2d = localization.get_robot_pose()
+                    with lock:
+                        cur_sim_t = sim_time_reached
+                        cur_robot_obj = latest_robot
+                        cur_dice_obj = latest_dice
+                        cur_sakura_copy = dict(latest_sakura)
+                        cur_weeds_copy = dict(latest_weeds)
+
+                    has_telemetry = (
+                        robot_pose_2d is not None
+                        and cur_robot_obj is not None
+                        and cur_dice_obj is not None
+                        and len(cur_sakura_copy) == len(SAKURA_TARGET_BOTTLE_NAMES)
+                        and len(cur_weeds_copy) == len(WEED_BOTTLE_NAMES)
+                    )
+                    bridge_ready = (
+                        pub_vel.get_subscription_count() > 0
+                        and all(p.get_subscription_count() > 0 for p in pub_joints.values())
+                        and pub_mankai.get_subscription_count() > 0
+                    )
+
+                    if has_telemetry and bridge_ready and sim_t0 is None:
+                        sim_t0 = cur_sim_t
+
+                    if sim_t0 is not None and robot_pose_2d is not None and cur_robot_obj is not None:
+                        elapsed_sim = max(0.0, cur_sim_t - sim_t0)
+                        cmd = sample_full_match_setpoint(elapsed_sim, plan, cfg)
+
+                        vx_b, vy_b, wz = compute_omni_body_cmd(
+                            robot_pose_2d,
+                            cmd.robot_ref_x_m,
+                            cmd.robot_ref_y_m,
+                            cmd.robot_ref_yaw_rad,
+                            cmd.robot_ref_vx_mps,
+                            cmd.robot_ref_vy_mps,
+                            cmd.robot_ref_wz_rps,
+                            cfg.omni_params,
+                        )
+                        tw = Twist()
+                        tw.linear.x = vx_b
+                        tw.linear.y = vy_b
+                        tw.angular.z = wz
+                        pub_vel.publish(tw)
+
+                        joint_targets = {
+                            DICE_LIFT_JOINT_NAME: cmd.dice.lift_m,
+                            DICE_WRIST_JOINT_NAME: cmd.dice.wrist_roll_rad,
+                            DICE_CLAMP_LEFT_JOINT_NAME: cmd.dice.clamp_m,
+                            DICE_CLAMP_RIGHT_JOINT_NAME: cmd.dice.clamp_m,
+                            SAKURA_LEFT_LIFT_JOINT: cmd.sakura_left.lift_m,
+                            SAKURA_LEFT_SLIDE_JOINT: cmd.sakura_left.slide_m,
+                            SAKURA_LEFT_FORK_JOINTS[0]: cmd.sakura_left.forks_m[0],
+                            SAKURA_LEFT_FORK_JOINTS[1]: cmd.sakura_left.forks_m[1],
+                            SAKURA_LEFT_FORK_JOINTS[2]: cmd.sakura_left.forks_m[2],
+                            SAKURA_RIGHT_LIFT_JOINT: cmd.sakura_right.lift_m,
+                            SAKURA_RIGHT_SLIDE_JOINT: cmd.sakura_right.slide_m,
+                            SAKURA_RIGHT_FORK_JOINTS[0]: cmd.sakura_right.forks_m[0],
+                            SAKURA_RIGHT_FORK_JOINTS[1]: cmd.sakura_right.forks_m[1],
+                            SAKURA_RIGHT_FORK_JOINTS[2]: cmd.sakura_right.forks_m[2],
+                        }
+                        for jn, val in joint_targets.items():
+                            pub_joints[jn].publish(Float64(data=val))
+
+                        if cmd.declare_mankai:
+                            pub_mankai.publish(Bool(data=True))
+                            mankai_topic_published = True
+                            rclpy.spin_once(referee_node, timeout_sec=0.0)
+
+                        # Record Referee evaluation frames at ~10 Hz (and always on final frame)
+                        if (elapsed_sim - last_record_t) >= 0.10 or cmd.done:
+                            last_record_t = elapsed_sim
+                            recorded_frames.append(
+                                RecordedFrame(
+                                    sim_time=elapsed_sim,
+                                    phase=cmd.phase,
+                                    robot=cur_robot_obj,
+                                    dice=cur_dice_obj,
+                                    sakura_poses=cur_sakura_copy,
+                                    weed_poses=cur_weeds_copy,
+                                    slide_left_m=cmd.sakura_left.slide_m,
+                                    slide_right_m=cmd.sakura_right.slide_m,
+                                    mankai_declared=mankai_topic_received,
+                                )
+                            )
+
+                        if cmd.done:
+                            pub_vel.publish(Twist())
+                            break
+
+                    time.sleep(0.01)
+
+                if gui and hold_gui and gz_proc.poll() is None:
+                    print(
+                        "\n[GUI] Match sequence finished. Close the Gazebo window or press Ctrl+C to exit."
+                    )
+                    try:
+                        gz_proc.wait()
+                    except KeyboardInterrupt:
+                        pass
+            finally:
+                stop_event.set()
+                if ctrl_node is not None:
+                    ctrl_node.destroy_node()
+                if referee_node is not None:
+                    referee_node.destroy_node()
+                if rclpy_inited and rclpy.ok():
+                    rclpy.shutdown()
+                _terminate_process(pose_proc)
+                _terminate_process(bridge_proc)
+                _terminate_process(gz_proc)
+                pose_thread.join(timeout=3.0)
+                gz_log.seek(0)
+                gazebo_output = gz_log.read()
+
+    fatal_errors = tuple(find_fatal_log_errors(gazebo_output))
+    report, ref_result = evaluate_full_match_telemetry(
+        dice_scenario=cfg.dice_scenario,
+        frames=recorded_frames,
+        mankai_topic_published=mankai_topic_published,
+        mankai_topic_received=mankai_topic_received,
+        mankai_declared_time_s=mankai_declared_time_s,
+        timed_out=timed_out,
+        fatal_errors=fatal_errors,
+    )
+    if output_dir is not None:
+        write_full_match_reports(report, ref_result, output_dir)
+    return (report, ref_result)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Run the SAKURA AVENUE full-field Phase A autonomous match in Gazebo Fortress "
+            "(headless CI or real-time GUI with --gui)."
+        )
+    )
+    parser.add_argument(
+        "--dice-scenario",
+        default="face6_minus_y_plus90",
+        choices=list(STANDARD_DICE_SCENARIOS.keys()),
+        help="Initial 150 mm dice orientation scenario (default: face6_minus_y_plus90)",
+    )
+    parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="Launch Gazebo Fortress with interactive 3D GUI (WSL2 / WSLg compatible)",
+    )
+    parser.add_argument(
+        "--no-hold-gui",
+        action="store_true",
+        help="Exit Gazebo GUI immediately when match finishes instead of waiting for window close",
+    )
+    parser.add_argument(
+        "--real-time-factor",
+        type=float,
+        default=1.0,
+        help="Gazebo physics real_time_factor (default: 1.0)",
+    )
+    parser.add_argument(
+        "--timeout-sec",
+        type=float,
+        default=260.0,
+        help="Wall-clock timeout in seconds (default: 260.0)",
+    )
+    parser.add_argument(
+        "--cad-build-dir",
+        type=Path,
+        default=DEFAULT_CAD_BUILD_DIR,
+        help="Directory containing exported CAD inertial_params.xacro and meshes/*.stl",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Optional output directory for full_match_report.json and full_match_report.md",
+    )
+    args = parser.parse_args(argv)
+
+    params = FullMatchParams(dice_scenario=args.dice_scenario)
+    report, ref_result = run_full_match(
+        params,
+        cad_build_dir=args.cad_build_dir,
+        timeout_sec=args.timeout_sec,
+        gui=args.gui,
+        hold_gui=not args.no_hold_gui,
+        real_time_factor=args.real_time_factor,
+        output_dir=args.output_dir,
+    )
+    print(render_full_match_report_markdown(report, ref_result))
+    return 0 if report.passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
