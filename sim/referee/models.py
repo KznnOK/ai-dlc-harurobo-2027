@@ -16,6 +16,10 @@ from sim.worlds.objects_spec import CourtSide
 
 BottleKind = Literal["sakura_bottle", "herbicide_bottle", "weed_bottle"]
 
+# Official ROS 2 topic contract for Mankai declaration (std_msgs/msg/Bool, data=True)
+MANKAI_DECLARATION_TOPIC: str = "/referee/mankai_declaration"
+MANKAI_DECLARATION_MSG_TYPE: str = "std_msgs/msg/Bool"
+
 
 class ViolationCode(str, Enum):
     """Rule violation identifiers for Kansai Harurobo 2027 (SAKURA AVENUE)."""

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from sim.referee.models import (
+    MANKAI_DECLARATION_MSG_TYPE,
+    MANKAI_DECLARATION_TOPIC,
     BottleKind,
     BottleState,
     DiceState,
@@ -41,6 +43,8 @@ __all__ = [
     "BottleState",
     "DiceState",
     "GOBUZAKI_REQUIRED_ZONES",
+    "MANKAI_DECLARATION_MSG_TYPE",
+    "MANKAI_DECLARATION_TOPIC",
     "MANKAI_ZONE_INDEX",
     "RefereeConfig",
     "RefereeResult",
