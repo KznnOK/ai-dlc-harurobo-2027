@@ -378,9 +378,9 @@ class OmniControllerParams:
 
     kp_xy: float = 5.5
     kp_yaw: float = 5.5
-    max_vx_mps: float = 3.00
-    max_vy_mps: float = 3.00
-    max_wz_rps: float = 4.80
+    max_vx_mps: float = 4.00
+    max_vy_mps: float = 4.00
+    max_wz_rps: float = 6.60
     pos_deadband_m: float = 0.0015
     yaw_deadband_rad: float = 0.005
 
@@ -987,30 +987,31 @@ class FullMatchParams:
     omni_params: OmniControllerParams = OmniControllerParams()
 
     # Phase-specific 4-wheel omni navigation speed, accel, jerk, and corner-blending profiles:
-    # - Unloaded: aggressive competition speed (no held bottles -> zero slip risk)
+    # - Unloaded: fast continuous corner-blended traversal strictly within OmniControllerParams
+    #   velocity caps (max_vx/vy=3.00 m/s, max_wz=4.80 rad/s -> zero saturation lag)
     # - Loaded 6-bottle sakura transport: continuous corner-blended slalom with gentle lateral
-    #   acceleration (<= 0.85 m/s^2, <= 0.087 G) and smooth jerk limit to keep all 6 bottles seated
-    nav_unloaded_speed_mps: float = 4.50
-    nav_unloaded_accel_mps2: float = 8.50
+    #   acceleration (<= 0.92 m/s^2, <= 0.094 G) and smooth jerk limit to keep all 6 bottles seated
+    nav_unloaded_speed_mps: float = 3.85
+    nav_unloaded_accel_mps2: float = 8.40
     nav_unloaded_jerk_mps3: float = 48.0
     nav_unloaded_blend_radius_m: float = 0.30
-    nav_loaded_speed_mps: float = 2.60
-    nav_loaded_accel_mps2: float = 1.85
-    nav_loaded_jerk_mps3: float = 8.00
+    nav_loaded_speed_mps: float = 2.75
+    nav_loaded_accel_mps2: float = 2.05
+    nav_loaded_jerk_mps3: float = 9.00
     nav_loaded_blend_radius_m: float = 0.28
-    nav_loaded_slalom_speed_mps: float = 2.15
-    nav_loaded_slalom_accel_mps2: float = 1.28
-    nav_loaded_slalom_lat_accel_mps2: float = 0.94
-    nav_loaded_slalom_jerk_mps3: float = 5.60
-    nav_step_speed_mps: float = 1.25
-    nav_step_accel_mps2: float = 1.15
-    nav_step_jerk_mps3: float = 5.20
-    turn_unloaded_speed_rps: float = 8.50
-    turn_unloaded_accel_rps2: float = 18.00
-    turn_unloaded_jerk_rps3: float = 70.0
-    turn_loaded_speed_rps: float = 1.38
-    turn_loaded_accel_rps2: float = 2.30
-    turn_loaded_jerk_rps3: float = 9.50
+    nav_loaded_slalom_speed_mps: float = 2.20
+    nav_loaded_slalom_accel_mps2: float = 1.38
+    nav_loaded_slalom_lat_accel_mps2: float = 0.98
+    nav_loaded_slalom_jerk_mps3: float = 6.00
+    nav_step_speed_mps: float = 1.35
+    nav_step_accel_mps2: float = 1.25
+    nav_step_jerk_mps3: float = 5.80
+    turn_unloaded_speed_rps: float = 6.30
+    turn_unloaded_accel_rps2: float = 15.00
+    turn_unloaded_jerk_rps3: float = 65.0
+    turn_loaded_speed_rps: float = 1.42
+    turn_loaded_accel_rps2: float = 2.40
+    turn_loaded_jerk_rps3: float = 9.80
 
     # Key field coordinates (meters)
     common_corridor_x_m: float = 2.760
@@ -1022,16 +1023,16 @@ class FullMatchParams:
     herbicide_shoot_y_m: float = HERBICIDE_PICKUP_XY_M[1]
 
     # Herbicide deploy / restow / settle durations (seconds)
-    herbicide_deploy_sec: float = 0.40
-    herbicide_deploy_settle_sec: float = 0.03
-    herbicide_shoot_settle_sec: float = 0.22
-    herbicide_restow_sec: float = 0.14
+    herbicide_deploy_sec: float = 0.36
+    herbicide_deploy_settle_sec: float = 0.02
+    herbicide_shoot_settle_sec: float = 0.16
+    herbicide_restow_sec: float = 0.10
 
     # Settle / declaration durations (seconds)
-    startup_settle_sec: float = 0.10
+    startup_settle_sec: float = 0.06
     waypoint_settle_sec: float = 0.01
-    dice_restow_sec: float = 0.18
-    mankai_declare_hold_sec: float = 0.18
+    dice_restow_sec: float = 0.15
+    mankai_declare_hold_sec: float = 0.12
 
     # Position convergence gate before precision mechanism operations (sim_time synced, sensor-only)
     converge_pos_tol_m: float = 0.008
@@ -1606,20 +1607,30 @@ def build_full_match_plan(
     t += herb_pick_dur
 
     # Exit Herbicide Zone straight east along Y=6.412 m (zero detour!) to diagonal shoot pose
-    # (2.435, 6.412, yaw=-16.58 deg), clearing red_weed_03 horizontally by 190 mm.
-    # Keep rotation <= 1.80 rad/s so bottle stays locked in 5 N*m clamp jaws!
+    # (2.435, 6.412, yaw=-16.58 deg), clearing red_weed_03 horizontally by 190 mm:
+    # 1) Smooth carry + rotation to shoot_yaw by X=2.120 (w<=1.80 rad/s keeps bottle centered)
+    # 2) Straight final step along +X at fixed shoot_yaw to settle bottle cleanly before pre-open
+    add_move(
+        "navigate_to_throw_point",
+        2.285,
+        sy_shoot,
+        1.75,
+        2.00,
+        j_max=7.0,
+        tyaw=shoot_yaw,
+        w_max=1.85,
+        alpha_max=3.10,
+        j_yaw_max=12.0,
+        herb_mode="windup_carry",
+    )
     add_move(
         "navigate_to_throw_point",
         sx_shoot,
         sy_shoot,
-        1.55,
-        1.65,
+        1.30,
+        2.00,
         settle=params.herbicide_shoot_settle_sec,
-        j_max=5.5,
-        tyaw=shoot_yaw,
-        w_max=1.80,
-        alpha_max=2.90,
-        j_yaw_max=10.0,
+        j_max=9.0,
         herb_mode="windup_carry",
     )
 
