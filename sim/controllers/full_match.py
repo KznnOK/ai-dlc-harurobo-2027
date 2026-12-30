@@ -1,35 +1,35 @@
-"""Full-field Phase A autonomous match controller, referee integration, and Gazebo GUI runner.
+"""Full-field Phase B autonomous match controller, referee integration, and Gazebo GUI runner.
 
-Executes the integrated SAKURA AVENUE Phase A match sequence on the official 7.0 m x 7.0 m
+Executes the complete SAKURA AVENUE Phase B match sequence on the official 7.0 m x 7.0 m
 field (`harurobo_cad.urdf.xacro` + official 38 x 89 mm wood frames, dice zone, sakura zone,
-weed zone, and common zones 1..12):
+herbicide zone, red/blue weed zones, and common zones 1..12) using strictly isolated
+sensor-based localization (2 orthogonal measuring wheels + IMU + single front 2D LiDAR IEKF):
 
 1. Exit Red Start Zone & Dice Rotation (+20 pt):
-   Uses `plan_dice_rotation` (rear-camera pre-approach planner) and `compute_dice_command_profile`
-   (including orthogonal tilt-release + horizontal retreat) from `sim/controllers/dice_rotator.py`
+   Uses `plan_dice_rotation` and `compute_dice_command_profile` from `sim/controllers/dice_rotator.py`
    to turn the 150 mm sponge dice to top face "6" inside Red Dice Zone.
-2. Dual-Hand 6-Bottle Sakura Pickup (Left +Y 3 bottles + Right -Y 3 bottles):
-   Navigates into Area 2 (+10 pt) through the official slalom to Red Sakura Zone and picks up
-   6 three-tier sakura bottles (3 per side) by neck-hooking, reusing `SakuraHandParams` from
-   `sim/controllers/sakura_hand.py`. Herbicide arm/clamp joints remain fixed in `stowed` pose.
-3. Sequential Common Zone Placement (+180 pt + Gobuzaki +90 pt + Mankai +180 pt):
-   Navigates back to the Common Zone corridor and places all 6 sakura bottles upright with
-   full base contact in order: Zones 1, 2, 3 (Left hand) -> Zones 4, 5 (Gobuzaki), 12 (Mankai)
-   (Right hand), using soft-landing full-stroke lowering and unloaded fork retraction.
+2. Dual-Hand 6-Bottle Sakura Pickup & Common Zone Placement (+10 + 180 + 90 + 180 = 460 pt):
+   Navigates into Area 2 through the official slalom to Red Sakura Zone, picks up 6 three-tier
+   sakura bottles (3 per side), and places them upright in order into Common Zones 1, 2, 3, 4,
+   5 (Gobuzaki), and 12 (Mankai). Herbicide arm remains safely `stowed` (+155 deg) throughout.
+3. Herbicide Bottle Pickup & Opponent Weed Throw (prior to Mankai Declaration):
+   Navigates to Red Herbicide Zone, deploys the front swing-arm and engages the 29 mm neck-hook
+   U-groove (-4 deg clamp -> +195 deg windup), drives to the precision shooting point in Red
+   court (clear of wood frames and opponent court), and executes the static 55 deg pre-open &
+   148 deg sharp-brake throw from `sim/controllers/herbicide_thrower.py` across the Common Zone
+   to topple opponent `blue_weed_03`, then restows the arm.
 4. Mankai Declaration & Referee Scoring:
    Publishes `std_msgs/msg/Bool(data=True)` on `MANKAI_DECLARATION_TOPIC`
    (`/referee/mankai_declaration`), received by an in-process ROS 2 Referee subscriber,
    evaluates the full trajectory via `sim/referee/scorer.py`, and writes JSON/Markdown reports.
 
-Localization is abstracted behind `LocalizationSource` (currently `GroundTruthLocalization`
-from Gazebo `/dynamic_pose/info`) so LiDAR/AMCL or odometry fusion can be swapped in later.
 Supports both headless CI and real-time Gazebo GUI playback via `--gui`.
 """
 
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 import math
 import os
@@ -66,11 +66,44 @@ from sim.controllers.dice_rotator import (
 )
 from sim.controllers.herbicide_thrower import (
     CAD_URDF_XACRO,
+    CLAMP_LEFT_JOINT_NAME as HERBICIDE_CLAMP_LEFT_JOINT,
+    CLAMP_RIGHT_JOINT_NAME as HERBICIDE_CLAMP_RIGHT_JOINT,
     DEFAULT_CAD_BUILD_DIR,
+    HERBICIDE_BODY_H_M,
+    HERBICIDE_BODY_R_M,
+    HERBICIDE_CAP_H_M,
+    HERBICIDE_CAP_R_M,
+    HERBICIDE_COM_Z_M,
+    HERBICIDE_MASS_KG,
+    HERBICIDE_NECK_H_M,
+    HERBICIDE_NECK_R_M,
+    HERBICIDE_TOTAL_H_M,
     ROBOT_CMD_VEL_TOPIC,
     ROBOT_MODEL_NAME,
+    SWING_JOINT_NAME as HERBICIDE_SWING_JOINT,
+    WEED_BODY_H_M,
+    WEED_BODY_R_M,
+    WEED_CAP_H_M,
+    WEED_CAP_R_M,
+    WEED_COM_Z_M,
+    WEED_MASS_KG,
+    WEED_NECK_H_M,
+    WEED_NECK_R_M,
+    WEED_TOTAL_H_M,
+    HerbicideArmCommand,
+    HerbicideThrowParams,
     bottle_tilt_deg,
+    cradle_hold_center_robot_frame,
+    elevation_deg_to_joint_rad,
+    herbicide_pickup_bottle_xy_local,
+    herbicide_pickup_windup_duration,
+    herbicide_stowed_command,
+    herbicide_throw_duration,
+    herbicide_windup_carry_command,
+    joint_rad_to_elevation_deg,
     render_three_tier_bottle_sdf,
+    sample_herbicide_pickup_windup,
+    sample_herbicide_throw,
 )
 from sim.controllers.sakura_hand import (
     SAKURA_BASE_BOTTLE_Y_M,
@@ -122,13 +155,17 @@ from sim.referee.scorer import (
     evaluate_run,
 )
 from sim.worlds.field_map import (
+    COMMON_ZONE_RAIL_LEFT_MIN_X,
+    COMMON_ZONE_RAIL_RIGHT_MAX_X,
     COMMON_ZONES,
     FIELD_SIZE_M,
     FLOOR_THICKNESS_M,
     RED_DICE_SQUARE,
     RED_DICE_ZONE,
+    RED_HERBICIDE_ZONE,
     RED_SAKURA_ZONE,
     RED_SPAWN_XY,
+    WOOD_HEIGHT_M,
 )
 from sim.worlds.generate_field_sdf import (
     FLOOR_RGBA,
@@ -153,7 +190,7 @@ JOINT_STATE_TOPIC = f"/world/{WORLD_NAME}/model/{ROBOT_MODEL_NAME}/joint_state"
 HandSide = Literal["left", "right"]
 
 # =============================================================================
-# Dual-Side Sakura Joint Names & Command Topics (Left +Y & Right -Y)
+# Active Joint Names & Command Topics (All 3 Mechanisms: 17 Active Joints)
 # =============================================================================
 SAKURA_LEFT_LIFT_JOINT = "sakura_lift_left_joint"
 SAKURA_LEFT_SLIDE_JOINT = "sakura_slide_left_joint"
@@ -181,10 +218,16 @@ ALL_SAKURA_RIGHT_JOINTS: tuple[str, ...] = (
     SAKURA_RIGHT_SLIDE_JOINT,
     *SAKURA_RIGHT_FORK_JOINTS,
 )
+ALL_HERBICIDE_JOINTS: tuple[str, ...] = (
+    HERBICIDE_SWING_JOINT,
+    HERBICIDE_CLAMP_LEFT_JOINT,
+    HERBICIDE_CLAMP_RIGHT_JOINT,
+)
 ALL_MATCH_ACTIVE_JOINTS: tuple[str, ...] = (
     *DICE_ACTIVE_JOINTS,
     *ALL_SAKURA_LEFT_JOINTS,
     *ALL_SAKURA_RIGHT_JOINTS,
+    *ALL_HERBICIDE_JOINTS,
 )
 
 
@@ -198,7 +241,7 @@ ALL_MATCH_JOINT_CMD_TOPICS: dict[str, str] = {
 }
 
 # =============================================================================
-# Competition Object Layout for Full-Field Phase A Match
+# Competition Object Layout for Full-Field Phase B Match
 # =============================================================================
 # Two 3-bottle 82 mm-pitch racks placed inside RED_SAKURA_ZONE (X in [0.038, 0.538],
 # Y in [4.724, 5.824]) during Setting Time for simultaneous 3-bottle neck-hook pickup.
@@ -219,6 +262,18 @@ WEED_BOTTLE_NAMES: tuple[str, str, str] = (
     "red_weed_02",
     "red_weed_03",
 )
+OPPONENT_WEED_BOTTLE_NAMES: tuple[str, str, str] = (
+    "blue_weed_01",
+    "blue_weed_02",
+    "blue_weed_03",
+)
+BLUE_WEED_ZONE_CENTER_X: float = FIELD_SIZE_M - RED_WEED_ZONE_CENTER_X  # 3.819 m
+TARGET_OPPONENT_WEED_NAME: str = "blue_weed_03"
+TARGET_OPPONENT_WEED_XY_M: tuple[float, float] = (BLUE_WEED_ZONE_CENTER_X, RED_WEED_BOTTLE_Y[2])  # (3.819, 6.000)
+
+# Target herbicide bottle placed inside RED_HERBICIDE_ZONE (X in [0.038, 0.538], Y in [5.862, 6.962])
+HERBICIDE_TARGET_BOTTLE_NAME: str = "red_herbicide_01"
+HERBICIDE_PICKUP_XY_M: tuple[float, float] = (0.440, RED_HERBICIDE_ZONE.center[1])  # (0.440, 6.412)
 
 # Common zone placement plan: Zones 1..5 in order (Gobuzaki) + Zone 12 (Mankai)
 TARGET_COMMON_ZONE_SEQUENCE: tuple[int, ...] = (1, 2, 3, 4, 5, 12)
@@ -372,7 +427,7 @@ def compute_omni_body_cmd(
 # =============================================================================
 @dataclass(frozen=True)
 class FullMatchParams:
-    """Parameters governing the full-field Phase A autonomous match sequence."""
+    """Parameters governing the full-field Phase B autonomous match sequence."""
 
     dice_scenario: str = "face6_minus_y_plus90"
     localization_mode: Literal["sensor", "ground_truth"] = "sensor"
@@ -383,38 +438,65 @@ class FullMatchParams:
     max_yaw_rmse_deg: float = 1.5
     dice_params: DiceRotatorParams = DiceRotatorParams()
     sakura_params: SakuraHandParams = SakuraHandParams()
+    herbicide_params: HerbicideThrowParams = HerbicideThrowParams()
     omni_params: OmniControllerParams = OmniControllerParams()
 
-    # Navigation speed profiles (unloaded vs carrying 6 sakura bottles)
-    nav_unloaded_speed_mps: float = 0.90
-    nav_unloaded_accel_mps2: float = 1.40
-    nav_loaded_speed_mps: float = 0.65
-    nav_loaded_accel_mps2: float = 1.10
+    # Navigation speed profiles (unloaded vs carrying bottles)
+    nav_unloaded_speed_mps: float = 0.95
+    nav_unloaded_accel_mps2: float = 1.50
+    nav_loaded_speed_mps: float = 0.70
+    nav_loaded_accel_mps2: float = 1.15
     nav_step_speed_mps: float = 0.45
     nav_step_accel_mps2: float = 0.90
-    turn_unloaded_speed_rps: float = 1.40
-    turn_unloaded_accel_rps2: float = 2.00
-    turn_loaded_speed_rps: float = 0.90
-    turn_loaded_accel_rps2: float = 1.40
+    turn_unloaded_speed_rps: float = 1.45
+    turn_unloaded_accel_rps2: float = 2.10
+    turn_loaded_speed_rps: float = 0.95
+    turn_loaded_accel_rps2: float = 1.45
 
     # Key field coordinates (meters)
     common_corridor_x_m: float = 2.600
     common_drop_robot_x_m: float = 3.065
     sakura_pickup_robot_x_m: float = SAKURA_RACK_X_M + SAKURA_BASE_BOTTLE_Y_M + 0.080  # 0.827 m
 
-    # Settle / declaration durations (seconds)
-    startup_settle_sec: float = 0.40
-    waypoint_settle_sec: float = 0.12
-    dice_restow_sec: float = 0.40
-    mankai_declare_hold_sec: float = 0.80
+    # Herbicide deploy / restow / settle durations (seconds)
+    herbicide_deploy_sec: float = 0.90
+    herbicide_deploy_settle_sec: float = 0.15
+    herbicide_shoot_settle_sec: float = 0.35
+    herbicide_restow_sec: float = 0.40
 
-    # Physics
-    physics_step_sec: float = 0.001
+    # Settle / declaration durations (seconds)
+    startup_settle_sec: float = 0.35
+    waypoint_settle_sec: float = 0.10
+    dice_restow_sec: float = 0.35
+    mankai_declare_hold_sec: float = 0.70
+
+    # Physics (0.5 ms matches herbicide_thrower.py to prevent tunneling through 8 mm U-groove)
+    physics_step_sec: float = 0.0005
 
     @property
     def common_drop_slide_m(self) -> float:
         """Slide stroke placing bottle center at Common Zone X=3.500 m."""
         return 3.500 - self.common_drop_robot_x_m - SAKURA_BASE_BOTTLE_Y_M
+
+    @property
+    def herbicide_pickup_robot_xy_m(self) -> tuple[float, float]:
+        """Robot (x, y) when facing west (yaw=pi) with bottle engaged in 29 mm U-groove."""
+        x_local, _ = herbicide_pickup_bottle_xy_local()
+        return (HERBICIDE_PICKUP_XY_M[0] + x_local, HERBICIDE_PICKUP_XY_M[1])
+
+    @property
+    def herbicide_approach_robot_xy_m(self) -> tuple[float, float]:
+        """Robot (x, y) facing west (yaw=pi), 60 mm forward (west) before backing into bottle."""
+        px, py = self.herbicide_pickup_robot_xy_m
+        return (px - self.herbicide_params.approach_offset_x_m, py)
+
+    @property
+    def herbicide_shoot_robot_xy_m(self) -> tuple[float, float]:
+        """Robot (x, y) facing east (yaw=0) at proven 1.200 m range to target `blue_weed_03`."""
+        return (
+            TARGET_OPPONENT_WEED_XY_M[0] - self.herbicide_params.weed_target_x_m,
+            TARGET_OPPONENT_WEED_XY_M[1],
+        )
 
 
 @dataclass(frozen=True)
@@ -437,7 +519,7 @@ class DiceCommand:
 
 @dataclass(frozen=True)
 class FullMatchSetpoint:
-    """Complete instantaneous command setpoint for base + 14 active joints + Mankai flag."""
+    """Complete instantaneous command setpoint for base + 17 active joints + Mankai flag."""
 
     phase: str
     robot_ref_x_m: float
@@ -449,13 +531,17 @@ class FullMatchSetpoint:
     dice: DiceCommand
     sakura_left: HandCommand
     sakura_right: HandCommand
+    herbicide: HerbicideArmCommand = HerbicideArmCommand()
     declare_mankai: bool = False
     done: bool = False
 
 
+HerbicideHoldMode = Literal["stowed", "pickup_open", "windup_carry"]
+
+
 @dataclass(frozen=True)
 class TimelineSegment:
-    """One atomic time-bounded segment in the deterministic Phase A match plan."""
+    """One atomic time-bounded segment in the deterministic Phase B match plan."""
 
     phase: str
     kind: Literal[
@@ -466,6 +552,10 @@ class TimelineSegment:
         "dice_restow",
         "sakura_pickup",
         "sakura_drop",
+        "herbicide_deploy",
+        "herbicide_pickup_windup",
+        "herbicide_throw",
+        "herbicide_restow",
         "declare_mankai",
     ]
     t_start: float
@@ -485,11 +575,12 @@ class TimelineSegment:
     slide_target: float = 0.0
     dice_roll_from: float = 0.0
     dice_clamp_from: float = 0.0
+    herbicide_mode: HerbicideHoldMode = "stowed"
 
 
 @dataclass(frozen=True)
 class FullMatchPlan:
-    """Complete precomputed Phase A match schedule with phase boundaries."""
+    """Complete precomputed Phase B match schedule with phase boundaries."""
 
     dice_plan: DiceActionPlan
     drop_slots: tuple[SakuraDropSlot, ...]
@@ -562,7 +653,12 @@ def build_full_match_plan(
     left_forks: tuple[float, float, float] = (f_hold, f_hold, f_hold)
     right_forks: tuple[float, float, float] = (f_hold, f_hold, f_hold)
 
-    def add_hold(phase: str, dur: float) -> None:
+    def add_hold(
+        phase: str,
+        dur: float,
+        *,
+        herb_mode: HerbicideHoldMode = "stowed",
+    ) -> None:
         nonlocal t
         if dur <= 1e-9:
             return
@@ -580,11 +676,21 @@ def build_full_match_plan(
                 yaw1=cur_yaw,
                 left_forks_before=left_forks,
                 right_forks_before=right_forks,
+                herbicide_mode=herb_mode,
             )
         )
         t += dur
 
-    def add_move(phase: str, tx: float, ty: float, v_max: float, a_max: float, settle: float = 0.0) -> None:
+    def add_move(
+        phase: str,
+        tx: float,
+        ty: float,
+        v_max: float,
+        a_max: float,
+        settle: float = 0.0,
+        *,
+        herb_mode: HerbicideHoldMode = "stowed",
+    ) -> None:
         nonlocal t, cur_x, cur_y
         dist = math.hypot(tx - cur_x, ty - cur_y)
         dur = trapezoid_move_duration(dist, v_max, a_max)
@@ -605,14 +711,23 @@ def build_full_match_plan(
                     a_max=a_max,
                     left_forks_before=left_forks,
                     right_forks_before=right_forks,
+                    herbicide_mode=herb_mode,
                 )
             )
             t += dur
             cur_x, cur_y = tx, ty
         if settle > 1e-9:
-            add_hold(phase, settle)
+            add_hold(phase, settle, herb_mode=herb_mode)
 
-    def add_turn(phase: str, tyaw: float, w_max: float, alpha_max: float, settle: float = 0.12) -> None:
+    def add_turn(
+        phase: str,
+        tyaw: float,
+        w_max: float,
+        alpha_max: float,
+        settle: float = 0.10,
+        *,
+        herb_mode: HerbicideHoldMode = "stowed",
+    ) -> None:
         nonlocal t, cur_yaw
         dyaw = _wrap_angle(tyaw - cur_yaw)
         dur = trapezoid_move_duration(abs(dyaw), w_max, alpha_max)
@@ -633,12 +748,13 @@ def build_full_match_plan(
                     a_max=alpha_max,
                     left_forks_before=left_forks,
                     right_forks_before=right_forks,
+                    herbicide_mode=herb_mode,
                 )
             )
             t += dur
             cur_yaw = _wrap_angle(tyaw)
         if settle > 1e-9:
-            add_hold(phase, settle)
+            add_hold(phase, settle, herb_mode=herb_mode)
 
     vu, au = params.nav_unloaded_speed_mps, params.nav_unloaded_accel_mps2
     vl, al = params.nav_loaded_speed_mps, params.nav_loaded_accel_mps2
@@ -834,7 +950,127 @@ def build_full_match_plan(
             right_forks = (rf[0], rf[1], rf[2])
 
         # Step back into open corridor clear of Common Zone & weed zone
-        add_move(phase_name, params.common_corridor_x_m, slot.robot_y_m, vs, as_, settle=0.12)
+        add_move(phase_name, params.common_corridor_x_m, slot.robot_y_m, vs, as_, settle=0.10)
+
+    # --- Phase 6b: Herbicide Bottle Pickup & Opponent Weed Throw (prior to Mankai) ---
+    hp = params.herbicide_params
+    hx_app, hy_app = params.herbicide_approach_robot_xy_m
+    hx_pick, hy_pick = params.herbicide_pickup_robot_xy_m
+    sx_shoot, sy_shoot = params.herbicide_shoot_robot_xy_m
+
+    # Navigate along the open north passage (Y in [5.862, 6.962]) to Red Herbicide Zone
+    add_move("navigate_to_herbicide_zone", params.common_corridor_x_m, hy_app, vu, au, settle=0.08)
+    add_turn("navigate_to_herbicide_zone", math.pi, wu, alphau, settle=0.12)
+    add_move("navigate_to_herbicide_zone", 1.150, hy_app, vu, au, settle=0.08)
+    add_move("navigate_to_herbicide_zone", hx_app, hy_app, vs, as_, settle=0.25)
+
+    # Deploy swing arm from stowed (+155 deg) to pickup (-58 deg, clamp 55 deg open)
+    deploy_dur = params.herbicide_deploy_sec + params.herbicide_deploy_settle_sec
+    segments.append(
+        TimelineSegment(
+            phase="pickup_herbicide",
+            kind="herbicide_deploy",
+            t_start=t,
+            t_end=t + deploy_dur,
+            x0=cur_x,
+            y0=cur_y,
+            yaw0=cur_yaw,
+            x1=cur_x,
+            y1=cur_y,
+            yaw1=cur_yaw,
+            left_forks_before=left_forks,
+            right_forks_before=right_forks,
+            herbicide_mode="pickup_open",
+        )
+    )
+    t += deploy_dur
+
+    # Back 60 mm into herbicide bottle neck to engage the 29 mm U-groove
+    add_move(
+        "pickup_herbicide",
+        hx_pick,
+        hy_pick,
+        hp.approach_speed_mps,
+        0.50,
+        settle=0.0,
+        herb_mode="pickup_open",
+    )
+
+    # Clamp close (-4 deg) and smooth windup to +195 deg (reusing HerbicideThrowParams)
+    herb_pick_dur = herbicide_pickup_windup_duration(hp)
+    segments.append(
+        TimelineSegment(
+            phase="pickup_herbicide",
+            kind="herbicide_pickup_windup",
+            t_start=t,
+            t_end=t + herb_pick_dur,
+            x0=cur_x,
+            y0=cur_y,
+            yaw0=cur_yaw,
+            x1=cur_x,
+            y1=cur_y,
+            yaw1=cur_yaw,
+            left_forks_before=left_forks,
+            right_forks_before=right_forks,
+            herbicide_mode="windup_carry",
+        )
+    )
+    t += herb_pick_dur
+
+    # Carry herbicide bottle in windup (+195 deg, clamp -4 deg) to Red-court shooting point
+    add_move("navigate_to_throw_point", 1.800, hy_pick, vl, al, settle=0.08, herb_mode="windup_carry")
+    add_turn("navigate_to_throw_point", 0.0, wl, alphal, settle=0.15, herb_mode="windup_carry")
+    add_move("navigate_to_throw_point", 2.350, sy_shoot, vl, al, settle=0.08, herb_mode="windup_carry")
+    add_move(
+        "navigate_to_throw_point",
+        sx_shoot,
+        sy_shoot,
+        vs,
+        as_,
+        settle=params.herbicide_shoot_settle_sec,
+        herb_mode="windup_carry",
+    )
+
+    # Execute static 55 deg pre-open + 148 deg sharp-brake throw + flight observation
+    herb_throw_dur = herbicide_throw_duration(hp)
+    segments.append(
+        TimelineSegment(
+            phase="throw_herbicide",
+            kind="herbicide_throw",
+            t_start=t,
+            t_end=t + herb_throw_dur,
+            x0=cur_x,
+            y0=cur_y,
+            yaw0=cur_yaw,
+            x1=cur_x,
+            y1=cur_y,
+            yaw1=cur_yaw,
+            left_forks_before=left_forks,
+            right_forks_before=right_forks,
+            herbicide_mode="stowed",
+        )
+    )
+    t += herb_throw_dur
+
+    # Safely restow herbicide arm back to stowed (+155 deg, clamp 0 deg)
+    segments.append(
+        TimelineSegment(
+            phase="throw_herbicide",
+            kind="herbicide_restow",
+            t_start=t,
+            t_end=t + params.herbicide_restow_sec,
+            x0=cur_x,
+            y0=cur_y,
+            yaw0=cur_yaw,
+            x1=cur_x,
+            y1=cur_y,
+            yaw1=cur_yaw,
+            left_forks_before=left_forks,
+            right_forks_before=right_forks,
+            herbicide_mode="stowed",
+        )
+    )
+    t += params.herbicide_restow_sec
 
     # --- Phase 7: Mankai Declaration via ROS 2 Topic & Final Observation ---
     segments.append(
@@ -969,14 +1205,28 @@ def _sample_sakura_drop_hand(
     return HandCommand(sp.carry_lift_m, sp.carry_slide_m, forks_after)
 
 
+def _herbicide_hold_command(mode: HerbicideHoldMode, hp: HerbicideThrowParams) -> HerbicideArmCommand:
+    """Return steady-state herbicide arm command for hold/move/turn segments."""
+    if mode == "pickup_open":
+        return HerbicideArmCommand(
+            swing_rad=elevation_deg_to_joint_rad(hp.pickup_angle_deg),
+            clamp_rad=math.radians(hp.clamp_open_deg),
+        )
+    if mode == "windup_carry":
+        return herbicide_windup_carry_command(hp)
+    return herbicide_stowed_command()
+
+
 def sample_full_match_setpoint(
     sim_t: float,
     plan: FullMatchPlan,
     params: FullMatchParams,
 ) -> FullMatchSetpoint:
-    """Sample instantaneous base + joint + Mankai command setpoints at `sim_t` (s)."""
+    """Sample instantaneous base + 17-joint + Mankai command setpoints at `sim_t` (s)."""
     sp = params.sakura_params
     dp = params.dice_params
+    hp = params.herbicide_params
+    stowed_herb = herbicide_stowed_command()
 
     if not plan.segments:
         return FullMatchSetpoint(
@@ -990,6 +1240,7 @@ def sample_full_match_setpoint(
             dice=DiceCommand(),
             sakura_left=HandCommand(),
             sakura_right=HandCommand(),
+            herbicide=stowed_herb,
             declare_mankai=False,
             done=True,
         )
@@ -1007,6 +1258,7 @@ def sample_full_match_setpoint(
             dice=DiceCommand(dp.stowed_lift_m, 0.0, dp.clamp_nominal_m),
             sakura_left=HandCommand(sp.carry_lift_m, sp.carry_slide_m, last.left_forks_before),
             sakura_right=HandCommand(sp.carry_lift_m, sp.carry_slide_m, last.right_forks_before),
+            herbicide=stowed_herb,
             declare_mankai=True,
             done=True,
         )
@@ -1022,6 +1274,7 @@ def sample_full_match_setpoint(
     dice_cmd = DiceCommand(dp.stowed_lift_m, 0.0, dp.clamp_nominal_m)
     left_cmd = HandCommand(sp.carry_lift_m, sp.carry_slide_m, seg.left_forks_before)
     right_cmd = HandCommand(sp.carry_lift_m, sp.carry_slide_m, seg.right_forks_before)
+    herb_cmd = _herbicide_hold_command(seg.herbicide_mode, hp)
 
     if seg.kind == "hold":
         return FullMatchSetpoint(
@@ -1035,6 +1288,7 @@ def sample_full_match_setpoint(
             dice=dice_cmd,
             sakura_left=left_cmd,
             sakura_right=right_cmd,
+            herbicide=herb_cmd,
         )
 
     if seg.kind == "move":
@@ -1061,6 +1315,7 @@ def sample_full_match_setpoint(
             dice=dice_cmd,
             sakura_left=left_cmd,
             sakura_right=right_cmd,
+            herbicide=herb_cmd,
         )
 
     if seg.kind == "turn":
@@ -1076,6 +1331,7 @@ def sample_full_match_setpoint(
             dice=dice_cmd,
             sakura_left=left_cmd,
             sakura_right=right_cmd,
+            herbicide=herb_cmd,
         )
 
     if seg.kind == "dice_sequence":
@@ -1091,6 +1347,7 @@ def sample_full_match_setpoint(
             dice=DiceCommand(d_sp.lift_m, d_sp.wrist_roll_rad, d_sp.clamp_m),
             sakura_left=left_cmd,
             sakura_right=right_cmd,
+            herbicide=stowed_herb,
         )
 
     if seg.kind == "dice_restow":
@@ -1108,6 +1365,7 @@ def sample_full_match_setpoint(
             dice=DiceCommand(dp.stowed_lift_m, roll, clamp),
             sakura_left=left_cmd,
             sakura_right=right_cmd,
+            herbicide=stowed_herb,
         )
 
     if seg.kind == "sakura_pickup":
@@ -1126,6 +1384,7 @@ def sample_full_match_setpoint(
             dice=dice_cmd,
             sakura_left=left_cmd,
             sakura_right=right_cmd,
+            herbicide=stowed_herb,
         )
 
     if seg.kind == "sakura_drop":
@@ -1148,6 +1407,83 @@ def sample_full_match_setpoint(
             dice=dice_cmd,
             sakura_left=left_cmd,
             sakura_right=right_cmd,
+            herbicide=stowed_herb,
+        )
+
+    if seg.kind == "herbicide_deploy":
+        q_pick = elevation_deg_to_joint_rad(hp.pickup_angle_deg)
+        c_open = math.radians(hp.clamp_open_deg)
+        frac = min(1.0, max(0.0, local_t / max(1e-4, params.herbicide_deploy_sec)))
+        herb_cmd = HerbicideArmCommand(
+            swing_rad=_lerp(stowed_herb.swing_rad, q_pick, frac),
+            clamp_rad=_lerp(stowed_herb.clamp_rad, c_open, min(1.0, frac * 2.0)),
+        )
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=seg.x0,
+            robot_ref_y_m=seg.y0,
+            robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+            herbicide=herb_cmd,
+        )
+
+    if seg.kind == "herbicide_pickup_windup":
+        herb_cmd = sample_herbicide_pickup_windup(local_t, hp)
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=seg.x0,
+            robot_ref_y_m=seg.y0,
+            robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+            herbicide=herb_cmd,
+        )
+
+    if seg.kind == "herbicide_throw":
+        herb_cmd = sample_herbicide_throw(local_t, hp)
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=seg.x0,
+            robot_ref_y_m=seg.y0,
+            robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+            herbicide=herb_cmd,
+        )
+
+    if seg.kind == "herbicide_restow":
+        q_rel = elevation_deg_to_joint_rad(hp.release_angle_deg)
+        c_open = math.radians(hp.clamp_open_deg)
+        frac = min(1.0, max(0.0, local_t / max(1e-4, seg.t_end - seg.t_start)))
+        herb_cmd = HerbicideArmCommand(
+            swing_rad=_lerp(q_rel, stowed_herb.swing_rad, frac),
+            clamp_rad=_lerp(c_open, stowed_herb.clamp_rad, frac),
+        )
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=seg.x0,
+            robot_ref_y_m=seg.y0,
+            robot_ref_yaw_rad=_wrap_angle(seg.yaw0),
+            robot_ref_vx_mps=0.0,
+            robot_ref_vy_mps=0.0,
+            robot_ref_wz_rps=0.0,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+            herbicide=herb_cmd,
         )
 
     # declare_mankai
@@ -1162,6 +1498,7 @@ def sample_full_match_setpoint(
         dice=dice_cmd,
         sakura_left=left_cmd,
         sakura_right=right_cmd,
+        herbicide=stowed_herb,
         declare_mankai=True,
     )
 
@@ -1176,12 +1513,13 @@ def inject_full_match_control_plugins(
     robot_pose_xyz: tuple[float, float, float] = (RED_SPAWN_XY[0], RED_SPAWN_XY[1], 0.002),
     robot_yaw_rad: float = 0.0,
 ) -> str:
-    """Configure `harurobo_cad` SDF for full-field Phase A match.
+    """Configure `harurobo_cad` SDF for full-field Phase B match (all 3 mechanisms active).
 
-    - Locks `herbicide_*` joints to `fixed` in safe `stowed` pose (Phase A does not throw).
-    - Activates all 4 rear dice joints + all 10 left/right sakura hand joints with proven
-      PID gains and dynamics from `DiceRotatorParams` and `SakuraHandParams`.
-    - Injects `JointStatePublisher` and 14 `JointPositionController` plugins.
+    - Activates all 4 rear dice joints + 10 left/right sakura hand joints + 3 front herbicide
+      thrower joints with proven PID gains and dynamics from `DiceRotatorParams`,
+      `SakuraHandParams`, and `HerbicideThrowParams`.
+    - Initializes herbicide joints in safe `stowed` pose (+155 deg, clamps 0 deg).
+    - Injects `JointStatePublisher` and 17 `JointPositionController` plugins.
     """
     root = ET.fromstring(robot_sdf_xml)
     model = root.find("model") if root.tag == "sdf" else root
@@ -1201,17 +1539,26 @@ def inject_full_match_control_plugins(
 
     dp = params.dice_params
     sp = params.sakura_params
+    hp = params.herbicide_params
     active_set = set(ALL_MATCH_ACTIVE_JOINTS)
 
     for joint in model.findall("joint"):
         jname = joint.get("name", "")
-        if jname.startswith("herbicide_"):
-            joint.set("type", "fixed")
-            continue
         if jname not in active_set:
             continue
 
-        if jname == DICE_LIFT_JOINT_NAME:
+        if jname in (HERBICIDE_CLAMP_LEFT_JOINT, HERBICIDE_CLAMP_RIGHT_JOINT):
+            # Keep CAD/URDF clamp limits & dynamics unchanged (matching herbicide_thrower.py)
+            continue
+
+        if jname == HERBICIDE_SWING_JOINT:
+            effort, vel, damp, fric = (
+                hp.swing_effort_nm,
+                hp.swing_velocity_limit_radps,
+                hp.swing_damping,
+                hp.swing_friction,
+            )
+        elif jname == DICE_LIFT_JOINT_NAME:
             effort, vel, damp, fric = dp.lift_effort_n, dp.lift_velocity_mps, dp.lift_damping, dp.lift_friction
         elif jname == DICE_WRIST_JOINT_NAME:
             effort, vel, damp, fric = dp.wrist_effort_nm, dp.wrist_velocity_rps, dp.wrist_damping, dp.wrist_friction
@@ -1317,6 +1664,26 @@ def inject_full_match_control_plugins(
                 sp.fork_effort_n, sp.fork_hold_m,
             )
 
+    # 3 Front Herbicide Thrower Joints (initialized in safe stowed pose)
+    stowed_herb = herbicide_stowed_command()
+    _add_pos_controller(
+        HERBICIDE_SWING_JOINT,
+        hp.swing_p_gain,
+        hp.swing_i_gain,
+        hp.swing_d_gain,
+        hp.swing_effort_nm,
+        stowed_herb.swing_rad,
+    )
+    for jn in (HERBICIDE_CLAMP_LEFT_JOINT, HERBICIDE_CLAMP_RIGHT_JOINT):
+        _add_pos_controller(
+            jn,
+            hp.clamp_p_gain,
+            hp.clamp_i_gain,
+            hp.clamp_d_gain,
+            hp.clamp_effort_nm,
+            stowed_herb.clamp_rad,
+        )
+
     return ET.tostring(model, encoding="unicode")
 
 
@@ -1373,7 +1740,7 @@ def generate_full_match_world_sdf(
     dice_initial_rpy: tuple[float, float, float] | None = None,
     real_time_factor: float = 1.0,
 ) -> str:
-    """Generate official 7.0 m x 7.0 m SAKURA AVENUE full-field SDF for Phase A match."""
+    """Generate official 7.0 m x 7.0 m SAKURA AVENUE full-field SDF for Phase B match."""
     rpy = (
         dice_initial_rpy
         if dice_initial_rpy is not None
@@ -1444,6 +1811,48 @@ def generate_full_match_world_sdf(
             )
         )
         for wname, wy in zip(WEED_BOTTLE_NAMES, RED_WEED_BOTTLE_Y)
+    )
+
+    # 4. Target 3-tier Herbicide Bottle inside RED_HERBICIDE_ZONE
+    hp = params.herbicide_params
+    herbicide_xml = render_three_tier_bottle_sdf(
+        HERBICIDE_TARGET_BOTTLE_NAME,
+        HERBICIDE_PICKUP_XY_M[0],
+        HERBICIDE_PICKUP_XY_M[1],
+        0.001,
+        body_radius_m=HERBICIDE_BODY_R_M,
+        body_height_m=HERBICIDE_BODY_H_M,
+        neck_radius_m=HERBICIDE_NECK_R_M,
+        neck_height_m=HERBICIDE_NECK_H_M,
+        cap_radius_m=HERBICIDE_CAP_R_M,
+        cap_height_m=HERBICIDE_CAP_H_M,
+        mass_kg=HERBICIDE_MASS_KG,
+        com_z_m=HERBICIDE_COM_Z_M,
+        rgba="0.95 0.85 0.10 1",
+        mu=hp.bottle_mu,
+        restitution=hp.bottle_restitution,
+    )
+
+    # 5. Three 3-tier Opponent (Blue) Weed Bottles in Blue Weed Zone (blue_weed_03 is throw target)
+    opponent_weed_xml = "\n".join(
+        render_three_tier_bottle_sdf(
+            wname,
+            BLUE_WEED_ZONE_CENTER_X,
+            wy,
+            0.001,
+            body_radius_m=WEED_BODY_R_M,
+            body_height_m=WEED_BODY_H_M,
+            neck_radius_m=WEED_NECK_R_M,
+            neck_height_m=WEED_NECK_H_M,
+            cap_radius_m=WEED_CAP_R_M,
+            cap_height_m=WEED_CAP_H_M,
+            mass_kg=WEED_MASS_KG,
+            com_z_m=WEED_COM_Z_M,
+            rgba="0.55 0.92 0.15 1",
+            mu=hp.bottle_mu,
+            restitution=hp.bottle_restitution,
+        )
+        for wname, wy in zip(OPPONENT_WEED_BOTTLE_NAMES, RED_WEED_BOTTLE_Y)
     )
 
     update_rate = (
@@ -1555,6 +1964,10 @@ def generate_full_match_world_sdf(
 {sakura_models_xml}
 
 {weed_models_xml}
+
+{herbicide_xml}
+
+{opponent_weed_xml}
   </world>
 </sdf>
 """
@@ -1576,6 +1989,9 @@ class RecordedFrame:
     slide_left_m: float
     slide_right_m: float
     mankai_declared: bool
+    herbicide_pose: ObjectPose | None = None
+    opponent_weed_poses: dict[str, ObjectPose] = field(default_factory=dict)
+    herbicide_swing_rad: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1602,8 +2018,41 @@ class SakuraBottleSummary:
 
 
 @dataclass(frozen=True)
+class HerbicideThrowSummary:
+    """Quantitative diagnostics for the integrated herbicide pickup & opponent weed throw."""
+
+    pickup_succeeded: bool
+    target_weed_name: str
+    target_weed_toppled: bool
+    target_weed_max_tilt_deg: float
+    target_weed_final_tilt_deg: float
+    cleared_wood_frames: bool
+    apex_z_m: float
+    wood_clearance_z_m: float | None
+    landing_x_m: float
+    landing_y_m: float
+    throw_range_m: float
+    lateral_error_mm: float
+    final_bottle_x_m: float
+    final_bottle_y_m: float
+    final_bottle_z_m: float
+
+
+@dataclass(frozen=True)
+class CheckpointLocError:
+    """Instantaneous sensor-localization error captured at a key match checkpoint."""
+
+    checkpoint: str
+    sim_time_s: float
+    pos_err_mm: float
+    dx_mm: float
+    dy_mm: float
+    yaw_err_deg: float
+
+
+@dataclass(frozen=True)
 class FullMatchReport:
-    """End-to-end Phase A autonomous match report (Referee + physical diagnostics)."""
+    """End-to-end Phase B autonomous match report (Referee + physical diagnostics)."""
 
     dice_scenario: str
     passed: bool
@@ -1636,16 +2085,23 @@ class FullMatchReport:
     referee_dict: dict[str, Any]
     localization_mode: str = "sensor"
     localization_metrics: dict[str, Any] = ()  # type: ignore[assignment]
+    opponent_weeds_knocked_down_count: int = 0
+    opponent_weeds_knocked_down_names: tuple[str, ...] = ()
+    herbicide_throw: HerbicideThrowSummary | None = None
+    checkpoint_localization_errors: tuple[CheckpointLocError, ...] = ()
 
 
 def _robot_world_aabb(
     robot: ObjectPose,
     slide_left_m: float,
     slide_right_m: float,
+    herbicide_swing_rad: float = 0.0,
 ) -> tuple[float, float, float, float, float, float]:
     """Compute conservative world-frame AABB (min_x, max_x, min_y, max_y, min_z, max_z)."""
-    # Robot local extents: lower frame +-0.226 m; stowed hands +-0.280 m; extended hand up to +0.480 m
-    x_pos = 0.240
+    # Account for forward herbicide arm extension when deployed near pickup/horizontal angles
+    elev_deg = joint_rad_to_elevation_deg(herbicide_swing_rad)
+    cx_r, _cy_r, _cz_r = cradle_hold_center_robot_frame(elev_deg)
+    x_pos = max(0.240, cx_r + 0.050) if elev_deg < 100.0 else 0.240
     x_neg = -0.340  # includes stowed rear dice mechanism
     y_pos = max(0.280, SAKURA_BASE_BOTTLE_Y_M + slide_left_m + 0.045) if slide_left_m > 0.005 else 0.280
     y_neg = -(max(0.280, SAKURA_BASE_BOTTLE_Y_M + slide_right_m + 0.045) if slide_right_m > 0.005 else 0.280)
@@ -1658,7 +2114,7 @@ def _robot_world_aabb(
     ]
     xs = [c[0] for c in corners_w]
     ys = [c[1] for c in corners_w]
-    return (min(xs), max(xs), min(ys), max(ys), 0.0, 0.650)
+    return (min(xs), max(xs), min(ys), max(ys), 0.0, 0.700)
 
 
 def build_referee_snapshots(frames: Sequence[RecordedFrame]) -> list[WorldSnapshot]:
@@ -1668,7 +2124,7 @@ def build_referee_snapshots(frames: Sequence[RecordedFrame]) -> list[WorldSnapsh
 
     for fr in frames:
         min_x, max_x, min_y, max_y, min_z, max_z = _robot_world_aabb(
-            fr.robot, fr.slide_left_m, fr.slide_right_m
+            fr.robot, fr.slide_left_m, fr.slide_right_m, fr.herbicide_swing_rad
         )
         robot_state = RobotState(
             x=fr.robot.x,
@@ -1720,6 +2176,40 @@ def build_referee_snapshots(frames: Sequence[RecordedFrame]) -> list[WorldSnapsh
                     grasped=False,
                 )
             )
+        for owname, owp in sorted(fr.opponent_weed_poses.items()):
+            tilt_rad = math.radians(bottle_tilt_deg(owp.roll, owp.pitch))
+            # Opponent 3-tier weed bottles have origin at base -> convert to geometric center Z
+            center_z = owp.z + 0.5 * WEED_TOTAL_H_M * math.cos(tilt_rad)
+            bottles.append(
+                BottleState(
+                    name=owname,
+                    court="blue",
+                    kind="weed_bottle",
+                    x=owp.x,
+                    y=owp.y,
+                    z=center_z,
+                    tilt_rad=tilt_rad,
+                    grasped=False,
+                )
+            )
+        if fr.herbicide_pose is not None:
+            hp_p = fr.herbicide_pose
+            tilt_rad = math.radians(bottle_tilt_deg(hp_p.roll, hp_p.pitch))
+            center_z = hp_p.z + 0.5 * HERBICIDE_TOTAL_H_M * math.cos(tilt_rad)
+            herb_grasped = hp_p.z > 0.025 and fr.phase in ("pickup_herbicide", "navigate_to_throw_point")
+            bottles.append(
+                BottleState(
+                    name=HERBICIDE_TARGET_BOTTLE_NAME,
+                    court="red",
+                    kind="herbicide_bottle",
+                    x=hp_p.x,
+                    y=hp_p.y,
+                    z=center_z,
+                    tilt_rad=tilt_rad,
+                    grasped=herb_grasped,
+                    grasped_by="red" if herb_grasped else None,
+                )
+            )
 
         dice_tuple: tuple[DiceState, ...] = ()
         if fr.dice is not None:
@@ -1766,6 +2256,102 @@ def build_referee_snapshots(frames: Sequence[RecordedFrame]) -> list[WorldSnapsh
     return snapshots
 
 
+def _analyze_herbicide_throw_in_match(
+    frames: Sequence[RecordedFrame],
+    herbicide_throw_trace: Sequence[ObjectPose],
+    target_weed_trace: Sequence[ObjectPose],
+) -> HerbicideThrowSummary | None:
+    """Compute pickup, flight, wood clearance, landing, and opponent weed topple metrics."""
+    has_herb_data = bool(herbicide_throw_trace) or any(fr.herbicide_pose is not None for fr in frames)
+    if not has_herb_data:
+        return None
+
+    # Pickup check: herbicide bottle lifted well above floor during carry/throw
+    carry_zs = [
+        fr.herbicide_pose.z
+        for fr in frames
+        if fr.herbicide_pose is not None and fr.phase in ("pickup_herbicide", "navigate_to_throw_point")
+    ]
+    pickup_succeeded = max(carry_zs, default=0.0) >= 0.15
+
+    # Shoot robot X reference
+    throw_frames = [fr for fr in frames if fr.phase == "throw_herbicide"]
+    shoot_x = throw_frames[0].robot.x if throw_frames else (TARGET_OPPONENT_WEED_XY_M[0] - 1.200)
+
+    # Use high-rate 50 Hz trace if captured, otherwise fall back to RecordedFrame sequence
+    flight_trace: Sequence[ObjectPose] = (
+        herbicide_throw_trace
+        if herbicide_throw_trace
+        else [
+            fr.herbicide_pose
+            for fr in frames
+            if fr.herbicide_pose is not None and fr.phase in ("throw_herbicide", "mankai_declaration")
+        ]
+    )
+    apex_z = max((p.z for p in flight_trace), default=0.0)
+    over_rails = [
+        p.z
+        for p in flight_trace
+        if COMMON_ZONE_RAIL_LEFT_MIN_X <= p.x <= COMMON_ZONE_RAIL_RIGHT_MAX_X
+    ]
+    wood_clearance_z = min(over_rails) if over_rails else None
+
+    # First landing point after reaching flight height (z drops <= 0.12 m after x > shoot_x + 0.45 m)
+    landing_pose = flight_trace[-1] if flight_trace else frames[-1].herbicide_pose
+    seen_high = False
+    for fp in flight_trace:
+        if fp.z >= 0.25:
+            seen_high = True
+        if seen_high and fp.x >= (shoot_x + 0.45) and fp.z <= 0.12:
+            landing_pose = fp
+            break
+
+    final_b = flight_trace[-1] if flight_trace else frames[-1].herbicide_pose
+    land_x = landing_pose.x if landing_pose is not None else 0.0
+    land_y = landing_pose.y if landing_pose is not None else 0.0
+    cleared_wood = (
+        wood_clearance_z is not None
+        and wood_clearance_z > WOOD_HEIGHT_M
+        and land_x > COMMON_ZONE_RAIL_RIGHT_MAX_X
+    )
+
+    weed_samples: Sequence[ObjectPose] = (
+        target_weed_trace
+        if target_weed_trace
+        else [
+            fr.opponent_weed_poses[TARGET_OPPONENT_WEED_NAME]
+            for fr in frames
+            if TARGET_OPPONENT_WEED_NAME in fr.opponent_weed_poses
+        ]
+    )
+    if weed_samples:
+        max_tilt = max(bottle_tilt_deg(w.roll, w.pitch) for w in weed_samples)
+        final_tilt = bottle_tilt_deg(weed_samples[-1].roll, weed_samples[-1].pitch)
+        weed_toppled = max_tilt >= 35.0 or final_tilt >= 30.0
+    else:
+        max_tilt = 0.0
+        final_tilt = 0.0
+        weed_toppled = False
+
+    return HerbicideThrowSummary(
+        pickup_succeeded=pickup_succeeded,
+        target_weed_name=TARGET_OPPONENT_WEED_NAME,
+        target_weed_toppled=weed_toppled,
+        target_weed_max_tilt_deg=round(max_tilt, 2),
+        target_weed_final_tilt_deg=round(final_tilt, 2),
+        cleared_wood_frames=cleared_wood,
+        apex_z_m=round(apex_z, 4),
+        wood_clearance_z_m=round(wood_clearance_z, 4) if wood_clearance_z is not None else None,
+        landing_x_m=round(land_x, 4),
+        landing_y_m=round(land_y, 4),
+        throw_range_m=round(land_x - shoot_x, 4),
+        lateral_error_mm=round((land_y - TARGET_OPPONENT_WEED_XY_M[1]) * 1000.0, 1),
+        final_bottle_x_m=round(final_b.x, 4) if final_b is not None else 0.0,
+        final_bottle_y_m=round(final_b.y, 4) if final_b is not None else 0.0,
+        final_bottle_z_m=round(final_b.z, 4) if final_b is not None else 0.0,
+    )
+
+
 def evaluate_full_match_telemetry(
     *,
     dice_scenario: str,
@@ -1780,6 +2366,10 @@ def evaluate_full_match_telemetry(
     localization_metrics: LocalizationMetrics | None = None,
     max_pos_rmse_mm: float = 15.0,
     max_yaw_rmse_deg: float = 1.5,
+    herbicide_throw_trace: Sequence[ObjectPose] = (),
+    target_weed_trace: Sequence[ObjectPose] = (),
+    checkpoint_loc_errors: Sequence[CheckpointLocError] = (),
+    require_herbicide_topple: bool = True,
 ) -> tuple[FullMatchReport, RefereeResult | None]:
     """Evaluate recorded full-match telemetry via `sim/referee/` and build structured report."""
     expected_score = (
@@ -1835,6 +2425,7 @@ def evaluate_full_match_telemetry(
             referee_dict={},
             localization_mode=localization_mode,
             localization_metrics=loc_metrics_dict,
+            checkpoint_localization_errors=tuple(checkpoint_loc_errors),
         )
         return (empty_report, None)
 
@@ -1896,6 +2487,10 @@ def evaluate_full_match_telemetry(
             )
         )
 
+    herb_summary = _analyze_herbicide_throw_in_match(
+        frames, herbicide_throw_trace, target_weed_trace
+    )
+
     if not ref_result.passed:
         failures.append(
             f"Referee violations detected ({len(ref_result.violations)}): "
@@ -1919,6 +2514,23 @@ def evaluate_full_match_telemetry(
         )
     if ref_result.total_score != expected_score:
         failures.append(f"Expected score {expected_score} pts, got {ref_result.total_score} pts")
+    if require_herbicide_topple:
+        if herb_summary is None:
+            failures.append("Herbicide throw telemetry missing")
+        else:
+            if not herb_summary.pickup_succeeded:
+                failures.append("Herbicide bottle pickup failed")
+            if not herb_summary.cleared_wood_frames:
+                failures.append(
+                    f"Herbicide throw did not clear Common Zone wood frames "
+                    f"(wood_z={herb_summary.wood_clearance_z_m}, land_x={herb_summary.landing_x_m:.3f}m)"
+                )
+            if not herb_summary.target_weed_toppled or ref_result.opponent_weeds_knocked_down_count < 1:
+                failures.append(
+                    f"Opponent weed bottle ({TARGET_OPPONENT_WEED_NAME}) not toppled "
+                    f"(max_tilt={herb_summary.target_weed_max_tilt_deg:.1f} deg, "
+                    f"referee_knocked={ref_result.opponent_weeds_knocked_down_count})"
+                )
     if localization_mode == "sensor" and localization_metrics is not None and localization_metrics.sample_count > 0:
         if localization_metrics.pos_rmse_mm > max_pos_rmse_mm:
             failures.append(
@@ -1967,6 +2579,10 @@ def evaluate_full_match_telemetry(
         referee_dict=ref_result.to_dict(),
         localization_mode=localization_mode,
         localization_metrics=loc_metrics_dict,
+        opponent_weeds_knocked_down_count=ref_result.opponent_weeds_knocked_down_count,
+        opponent_weeds_knocked_down_names=ref_result.opponent_weeds_knocked_down_names,
+        herbicide_throw=herb_summary,
+        checkpoint_localization_errors=tuple(checkpoint_loc_errors),
     )
     return (report, ref_result)
 
@@ -1975,7 +2591,7 @@ def render_full_match_report_markdown(
     report: FullMatchReport,
     ref_result: RefereeResult | None = None,
 ) -> str:
-    """Render concise Markdown summary with score, localization accuracy, timeline, and bottles."""
+    """Render concise Markdown summary with score, localization accuracy, throw result, and timeline."""
     status = "PASS" if report.passed else "FAIL"
     zones_str = ", ".join(str(z) for z in report.sakura_placed_zones) or "none"
     mankai_time = (
@@ -1984,8 +2600,9 @@ def render_full_match_report_markdown(
         else "N/A"
     )
     lm = report.localization_metrics or {}
+    ht = report.herbicide_throw
     lines = [
-        "## Full-Field Autonomous Match Report (Sensor-Based Localization)",
+        "## Full-Field Autonomous Match Report (Phase B: All 3 Mechanisms + Sensor-Based Localization)",
         "",
         f"- **Result**: `{status}` | **Total Score**: **{report.total_score} / {report.expected_score} pts** | "
         f"**Match Duration**: `{report.match_duration_s:.2f} s`",
@@ -1995,12 +2612,29 @@ def render_full_match_report_markdown(
         f"- **Sakura Placement**: `{report.sakura_placed_count}/6` (zones: `{zones_str}`, "
         f"Gobuzaki: `{'Yes' if report.gobuzaki_achieved else 'No'}`, "
         f"Mankai: `{'Yes' if report.mankai_achieved else 'No'}`)",
+        f"- **Opponent Weed Knockdown**: `{report.opponent_weeds_knocked_down_count}` "
+        f"(`{', '.join(report.opponent_weeds_knocked_down_names) or 'none'}`)",
         f"- **Mankai ROS Topic (`{MANKAI_DECLARATION_TOPIC}`)**: "
         f"published=`{report.mankai_topic_published}`, received=`{report.mankai_topic_received}`, "
         f"accepted=`{report.mankai_declared}` at `{mankai_time}`",
         f"- **Violations**: `{report.violation_count}` (`{', '.join(report.violation_codes) or 'none'}`) | "
         f"**Own Weeds Grounded**: `{report.own_weeds_grounded_count}/3`",
     ]
+    if ht is not None:
+        wood_z_str = f"{ht.wood_clearance_z_m:.3f} m" if ht.wood_clearance_z_m is not None else "N/A"
+        lines.extend(
+            [
+                "",
+                "### Herbicide Pickup & Opponent Weed Throw Result",
+                "| Metric | Value |",
+                "| --- | --- |",
+                f"| Pickup & Windup | `{'PASS' if ht.pickup_succeeded else 'FAIL'}` |",
+                f"| Target Weed (`{ht.target_weed_name}`) | **{'TOPPLED' if ht.target_weed_toppled else 'STANDING'}** (max tilt `{ht.target_weed_max_tilt_deg:.1f}°`, final `{ht.target_weed_final_tilt_deg:.1f}°`) |",
+                f"| Common Zone Wood Clearance | `{'PASS' if ht.cleared_wood_frames else 'FAIL'}` (min Z `{wood_z_str}` > `0.089 m`, apex `{ht.apex_z_m:.3f} m`) |",
+                f"| Landing Position (World) | `X = {ht.landing_x_m:.3f} m`, `Y = {ht.landing_y_m:.3f} m` (range `{ht.throw_range_m:.3f} m`) |",
+                f"| Lateral Deviation vs Target Y | `{ht.lateral_error_mm:+.1f} mm` |",
+            ]
+        )
     if lm.get("sample_count", 0) > 0:
         lines.extend(
             [
@@ -2013,6 +2647,20 @@ def render_full_match_report_markdown(
                 f"- **LiDAR Scan-to-Map Updates**: `{lm.get('lidar_update_count', 0)}` scans across `{lm.get('sample_count', 0)}` evaluated frames",
             ]
         )
+    if report.checkpoint_localization_errors:
+        lines.extend(
+            [
+                "",
+                "### Checkpoint Localization Errors",
+                "| Checkpoint | Time (s) | Pos Error (mm) | dX (mm) | dY (mm) | Yaw Error (deg) |",
+                "| --- | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for ck in report.checkpoint_localization_errors:
+            lines.append(
+                f"| `{ck.checkpoint}` | {ck.sim_time_s:.2f} | {ck.pos_err_mm:.2f} | "
+                f"{ck.dx_mm:+.2f} | {ck.dy_mm:+.2f} | {ck.yaw_err_deg:+.3f}° |"
+            )
     lines.extend(
         [
             "",
@@ -2136,7 +2784,7 @@ def run_full_match(
     effective_timeout = (
         timeout_sec
         if timeout_sec is not None
-        else (1800.0 if gui else 260.0)
+        else (1800.0 if gui else 420.0)
     )
     plan = build_full_match_plan(cfg, dice_initial_rpy=dice_initial_rpy)
     robot_sdf = build_full_match_cad_robot_sdf(
@@ -2164,8 +2812,8 @@ def run_full_match(
 
         # Strict localization separation:
         # In "sensor" mode, the controller ONLY receives SensorFusionLocalization output
-        # (measuring wheels + IMU + dual 2D LiDAR EKF). Ground truth is strictly confined
-        # to the plant sensor simulator, Referee scoring, and post-hoc error evaluation.
+        # (measuring wheels + IMU + single front 2D LiDAR EKF). Ground truth is strictly
+        # confined to the plant sensor simulator, Referee scoring, and post-hoc evaluation.
         sensor_loc: SensorFusionLocalization | None = None
         gt_loc: GroundTruthLocalization | None = None
         sensor_sim: SensorSuiteSimulator | None = None
@@ -2185,15 +2833,22 @@ def run_full_match(
         lock = threading.Lock()
         stop_event = threading.Event()
         sim_time_reached = 0.0
+        active_phase = "startup_settle"
         latest_robot: ObjectPose | None = None
         latest_dice: ObjectPose | None = None
         latest_sakura: dict[str, ObjectPose] = {}
         latest_weeds: dict[str, ObjectPose] = {}
+        latest_herbicide: ObjectPose | None = None
+        latest_opp_weeds: dict[str, ObjectPose] = {}
         latest_scans: tuple[LidarScan2D, ...] = ()
         last_lidar_t = -1.0
 
+        herbicide_throw_trace: list[ObjectPose] = []
+        target_weed_trace: list[ObjectPose] = []
+
         sakura_set = set(SAKURA_TARGET_BOTTLE_NAMES)
         weed_set = set(WEED_BOTTLE_NAMES)
+        opp_weed_set = set(OPPONENT_WEED_BOTTLE_NAMES)
 
         bridge_cmd = [
             "ros2",
@@ -2214,6 +2869,8 @@ def run_full_match(
         recorded_frames: list[RecordedFrame] = []
         est_eval_poses: list[tuple[float, float, float]] = []
         gt_eval_poses: list[tuple[float, float, float]] = []
+        checkpoint_loc_errors: list[CheckpointLocError] = []
+        recorded_checkpoints: set[str] = set()
         mankai_topic_published = False
         mankai_topic_received = False
         mankai_declared_time_s: float | None = None
@@ -2246,7 +2903,8 @@ def run_full_match(
             )
 
             def _pose_reader() -> None:
-                nonlocal sim_time_reached, latest_robot, latest_dice, latest_scans, last_lidar_t
+                nonlocal sim_time_reached, latest_robot, latest_dice
+                nonlocal latest_herbicide, latest_scans, last_lidar_t
                 parser = PoseVStreamParser()
                 assert pose_proc.stdout is not None
                 for raw_line in pose_proc.stdout:
@@ -2266,6 +2924,18 @@ def run_full_match(
                         for wname in weed_set:
                             if wname in frame.poses:
                                 latest_weeds[wname] = frame.poses[wname]
+                        if HERBICIDE_TARGET_BOTTLE_NAME in frame.poses:
+                            latest_herbicide = frame.poses[HERBICIDE_TARGET_BOTTLE_NAME]
+                            if active_phase in ("throw_herbicide", "mankai_declaration"):
+                                herbicide_throw_trace.append(latest_herbicide)
+                        for owname in opp_weed_set:
+                            if owname in frame.poses:
+                                latest_opp_weeds[owname] = frame.poses[owname]
+                                if (
+                                    owname == TARGET_OPPONENT_WEED_NAME
+                                    and active_phase in ("throw_herbicide", "mankai_declaration")
+                                ):
+                                    target_weed_trace.append(frame.poses[owname])
                         if ROBOT_MODEL_NAME in frame.poses:
                             latest_robot = frame.poses[ROBOT_MODEL_NAME]
                             if gt_loc is not None:
@@ -2288,7 +2958,15 @@ def run_full_match(
                                         if bp.z < 0.06:
                                             dyn_obs.append(CircleObstacle2D(bp.x, bp.y, SAKURA_BODY_R_M))
                                     for wp in latest_weeds.values():
-                                        dyn_obs.append(CircleObstacle2D(wp.x, wp.y, 0.041))
+                                        dyn_obs.append(CircleObstacle2D(wp.x, wp.y, WEED_BODY_R_M))
+                                    if latest_herbicide is not None and latest_herbicide.z < 0.06:
+                                        dyn_obs.append(
+                                            CircleObstacle2D(
+                                                latest_herbicide.x, latest_herbicide.y, HERBICIDE_BODY_R_M
+                                            )
+                                        )
+                                    for owp in latest_opp_weeds.values():
+                                        dyn_obs.append(CircleObstacle2D(owp.x, owp.y, WEED_BODY_R_M))
                                     scans = sensor_sim.sample_lidar_scans(
                                         latest_robot.sim_time,
                                         latest_robot.x,
@@ -2358,6 +3036,8 @@ def run_full_match(
                         cur_dice_obj = latest_dice
                         cur_sakura_copy = dict(latest_sakura)
                         cur_weeds_copy = dict(latest_weeds)
+                        cur_herbicide_obj = latest_herbicide
+                        cur_opp_weeds_copy = dict(latest_opp_weeds)
                         cur_scans = latest_scans
 
                     has_telemetry = (
@@ -2366,6 +3046,8 @@ def run_full_match(
                         and cur_dice_obj is not None
                         and len(cur_sakura_copy) == len(SAKURA_TARGET_BOTTLE_NAMES)
                         and len(cur_weeds_copy) == len(WEED_BOTTLE_NAMES)
+                        and cur_herbicide_obj is not None
+                        and len(cur_opp_weeds_copy) == len(OPPONENT_WEED_BOTTLE_NAMES)
                     )
                     bridge_ready = (
                         pub_vel.get_subscription_count() > 0
@@ -2379,6 +3061,25 @@ def run_full_match(
                     if sim_t0 is not None and robot_pose_2d is not None and cur_robot_obj is not None:
                         elapsed_sim = max(0.0, cur_sim_t - sim_t0)
                         cmd = sample_full_match_setpoint(elapsed_sim, plan, cfg)
+                        with lock:
+                            active_phase = cmd.phase
+
+                        # Capture instantaneous localization error at herbicide pickup & throw start
+                        if cmd.phase in ("pickup_herbicide", "throw_herbicide") and cmd.phase not in recorded_checkpoints:
+                            recorded_checkpoints.add(cmd.phase)
+                            dx_mm = (robot_pose_2d.x - cur_robot_obj.x) * 1000.0
+                            dy_mm = (robot_pose_2d.y - cur_robot_obj.y) * 1000.0
+                            yaw_err_deg = math.degrees(_wrap_angle(robot_pose_2d.yaw - cur_robot_obj.yaw))
+                            checkpoint_loc_errors.append(
+                                CheckpointLocError(
+                                    checkpoint=cmd.phase,
+                                    sim_time_s=round(elapsed_sim, 3),
+                                    pos_err_mm=round(math.hypot(dx_mm, dy_mm), 2),
+                                    dx_mm=round(dx_mm, 2),
+                                    dy_mm=round(dy_mm, 2),
+                                    yaw_err_deg=round(yaw_err_deg, 3),
+                                )
+                            )
 
                         vx_b, vy_b, wz = compute_omni_body_cmd(
                             robot_pose_2d,
@@ -2411,6 +3112,9 @@ def run_full_match(
                             SAKURA_RIGHT_FORK_JOINTS[0]: cmd.sakura_right.forks_m[0],
                             SAKURA_RIGHT_FORK_JOINTS[1]: cmd.sakura_right.forks_m[1],
                             SAKURA_RIGHT_FORK_JOINTS[2]: cmd.sakura_right.forks_m[2],
+                            HERBICIDE_SWING_JOINT: cmd.herbicide.swing_rad,
+                            HERBICIDE_CLAMP_LEFT_JOINT: cmd.herbicide.clamp_rad,
+                            HERBICIDE_CLAMP_RIGHT_JOINT: cmd.herbicide.clamp_rad,
                         }
                         for jn, val in joint_targets.items():
                             pub_joints[jn].publish(Float64(data=val))
@@ -2442,6 +3146,9 @@ def run_full_match(
                                     slide_left_m=cmd.sakura_left.slide_m,
                                     slide_right_m=cmd.sakura_right.slide_m,
                                     mankai_declared=mankai_topic_received,
+                                    herbicide_pose=cur_herbicide_obj,
+                                    opponent_weed_poses=cur_opp_weeds_copy,
+                                    herbicide_swing_rad=cmd.herbicide.swing_rad,
                                 )
                             )
 
@@ -2502,6 +3209,9 @@ def run_full_match(
         localization_metrics=loc_metrics,
         max_pos_rmse_mm=cfg.max_pos_rmse_mm,
         max_yaw_rmse_deg=cfg.max_yaw_rmse_deg,
+        herbicide_throw_trace=herbicide_throw_trace,
+        target_weed_trace=target_weed_trace,
+        checkpoint_loc_errors=checkpoint_loc_errors,
     )
     if output_dir is not None:
         write_full_match_reports(report, ref_result, output_dir)
@@ -2511,8 +3221,8 @@ def run_full_match(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Run the SAKURA AVENUE full-field autonomous match in Gazebo Fortress "
-            "(sensor-based EKF+LiDAR localization by default; supports --gui)."
+            "Run the SAKURA AVENUE full-field Phase B autonomous match in Gazebo Fortress "
+            "(all 3 mechanisms + sensor-based EKF+LiDAR localization; supports --gui)."
         )
     )
     parser.add_argument(
@@ -2547,7 +3257,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--timeout-sec",
         type=float,
         default=None,
-        help="Wall-clock timeout in seconds (default: 1800s for --gui, 260s headless)",
+        help="Wall-clock timeout in seconds (default: 1800s for --gui, 420s headless)",
     )
     parser.add_argument(
         "--cad-build-dir",

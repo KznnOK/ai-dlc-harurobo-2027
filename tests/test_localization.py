@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 
 from sim.controllers.full_match import (
+    BLUE_WEED_ZONE_CENTER_X,
+    HERBICIDE_PICKUP_XY_M,
     FullMatchParams,
     build_full_match_plan,
     build_sakura_pickup_placements,
@@ -85,8 +87,8 @@ def test_field_wall_segments_and_raycast_accuracy() -> None:
 
 
 def test_sensor_fusion_beats_dead_reckoning_on_full_match_trajectory() -> None:
-    """Verify EKF + Dual 2D LiDAR achieves <= 15 mm pos RMSE and <= 1.5 deg yaw RMSE
-    across the full 115 s Phase A match trajectory with realistic sensor noise and bottles."""
+    """Verify EKF + Single 2D LiDAR achieves <= 15 mm pos RMSE and <= 1.5 deg yaw RMSE
+    across the complete Phase B match trajectory (including herbicide pickup & throw)."""
     params = FullMatchParams(localization_mode="sensor")
     plan = build_full_match_plan(params)
 
@@ -97,18 +99,21 @@ def test_sensor_fusion_beats_dead_reckoning_on_full_match_trajectory() -> None:
     dr_only = EkfLidarLocalizer(RED_SPAWN_XY[0], RED_SPAWN_XY[1], 0.0, config=EkfLocalizerConfig())
     fusion = SensorFusionLocalization(RED_SPAWN_XY[0], RED_SPAWN_XY[1], 0.0, config=EkfLocalizerConfig())
 
-    # Include dynamic obstacles (dice + 6 sakura bottles + 3 weed bottles) at z=70 mm
+    # Include dynamic obstacles (dice + 6 sakura + 1 herbicide + 6 red/blue weed bottles)
     dyn_obs = [
         CircleObstacle2D(RED_DICE_SQUARE.center[0], RED_DICE_SQUARE.center[1], 0.085),
         *[CircleObstacle2D(bx, by, 0.0335) for _n, bx, by in build_sakura_pickup_placements()],
+        CircleObstacle2D(HERBICIDE_PICKUP_XY_M[0], HERBICIDE_PICKUP_XY_M[1], 0.0335),
         *[CircleObstacle2D(RED_WEED_ZONE_CENTER_X, wy, 0.041) for wy in RED_WEED_BOTTLE_Y],
+        *[CircleObstacle2D(BLUE_WEED_ZONE_CENTER_X, wy, 0.041) for wy in RED_WEED_BOTTLE_Y],
     ]
 
     dt = 0.02  # 50 Hz odometry + IMU
-    lidar_stride = 4  # 12.5 Hz dual 2D LiDAR updates
+    lidar_stride = 4  # 12.5 Hz single 2D LiDAR updates
     dr_poses: list[tuple[float, float, float]] = []
     ekf_poses: list[tuple[float, float, float]] = []
     gt_poses: list[tuple[float, float, float]] = []
+    checkpoint_errs: dict[str, tuple[float, float]] = {}
 
     step = 0
     t = 0.0
@@ -133,6 +138,11 @@ def test_sensor_fusion_beats_dead_reckoning_on_full_match_trajectory() -> None:
             ekf_poses.append((est.x, est.y, est.yaw))
             gt_poses.append((gx, gy, gyaw))
 
+            if sp.phase in ("pickup_herbicide", "throw_herbicide") and sp.phase not in checkpoint_errs:
+                pos_err_mm = math.hypot(est.x - gx, est.y - gy) * 1000.0
+                dyaw = abs(math.degrees(math.atan2(math.sin(est.yaw - gyaw), math.cos(est.yaw - gyaw))))
+                checkpoint_errs[sp.phase] = (pos_err_mm, dyaw)
+
         t += dt
         step += 1
 
@@ -144,9 +154,13 @@ def test_sensor_fusion_beats_dead_reckoning_on_full_match_trajectory() -> None:
     # Dead-reckoning alone drifts significantly (> 50 mm or > 5 deg) due to gyro + wheel bias
     assert dr_metrics.pos_max_mm > 50.0 or dr_metrics.yaw_max_deg > 5.0
 
-    # EKF + Dual 2D LiDAR keeps error tightly bounded across the entire 115 s match
+    # EKF + Single 2D LiDAR keeps error tightly bounded across the entire Phase B match
     assert ekf_metrics.lidar_update_count > 500
     assert ekf_metrics.pos_rmse_mm <= 15.0, f"Position RMSE too high: {ekf_metrics}"
     assert ekf_metrics.yaw_rmse_deg <= 1.5, f"Yaw RMSE too high: {ekf_metrics}"
     assert ekf_metrics.pos_max_mm <= 35.0, f"Position max error too high: {ekf_metrics}"
     assert ekf_metrics.yaw_max_deg <= 3.0, f"Yaw max error too high: {ekf_metrics}"
+    assert set(checkpoint_errs.keys()) == {"pickup_herbicide", "throw_herbicide"}
+    for ck_name, (p_mm, y_deg) in checkpoint_errs.items():
+        assert p_mm <= 12.0, f"{ck_name} pos error too high: {p_mm:.2f} mm"
+        assert y_deg <= 1.0, f"{ck_name} yaw error too high: {y_deg:.3f} deg"

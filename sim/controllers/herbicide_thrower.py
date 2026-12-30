@@ -1446,6 +1446,109 @@ def compute_phase_timestamps(params: HerbicideThrowParams) -> tuple[float, float
     return (t_pickup_check, t_windup_check, t_throw_start)
 
 
+@dataclass(frozen=True)
+class HerbicideArmCommand:
+    """Instantaneous joint position setpoints (rad) for the 3-joint herbicide thrower."""
+
+    swing_rad: float = 0.0
+    clamp_rad: float = 0.0
+
+
+def herbicide_stowed_command() -> HerbicideArmCommand:
+    """Safe stowed pose (+155 deg elevation, clamps closed 0 deg) used outside herbicide phases."""
+    return HerbicideArmCommand(
+        swing_rad=elevation_deg_to_joint_rad(cad_spec.HERBICIDE_STOWED_ANGLE_DEG),
+        clamp_rad=math.radians(cad_spec.HERBICIDE_CLAMP_CLOSED_ANGLE_DEG),
+    )
+
+
+def herbicide_windup_carry_command(params: HerbicideThrowParams) -> HerbicideArmCommand:
+    """Secure windup carry pose (+195 deg elevation, clamps closed -4 deg) during transport."""
+    return HerbicideArmCommand(
+        swing_rad=elevation_deg_to_joint_rad(params.windup_angle_deg),
+        clamp_rad=math.radians(params.clamp_closed_deg),
+    )
+
+
+def herbicide_pickup_windup_duration(params: HerbicideThrowParams) -> float:
+    """Duration (s) from engaged neck-hook -> settle -> clamp close (-4 deg) -> windup (+195 deg)."""
+    q_pickup = elevation_deg_to_joint_rad(params.pickup_angle_deg)
+    q_windup = elevation_deg_to_joint_rad(params.windup_angle_deg)
+    windup_dur = abs(q_windup - q_pickup) / max(1e-3, params.windup_omega_radps)
+    return (
+        params.approach_settle_sec
+        + params.clamp_close_sec
+        + windup_dur
+        + params.windup_hold_sec
+    )
+
+
+def sample_herbicide_pickup_windup(
+    local_t: float,
+    params: HerbicideThrowParams,
+) -> HerbicideArmCommand:
+    """Sample (swing_rad, clamp_rad) for post-approach clamp close (-4 deg) & windup (+195 deg)."""
+    q_pickup = elevation_deg_to_joint_rad(params.pickup_angle_deg)
+    q_windup = elevation_deg_to_joint_rad(params.windup_angle_deg)
+    c_open = math.radians(params.clamp_open_deg)
+    c_closed = math.radians(params.clamp_closed_deg)
+
+    t1 = params.approach_settle_sec
+    t2 = t1 + params.clamp_close_sec
+    windup_dur = abs(q_windup - q_pickup) / max(1e-3, params.windup_omega_radps)
+    t3 = t2 + windup_dur
+
+    if local_t < t1:
+        return HerbicideArmCommand(swing_rad=q_pickup, clamp_rad=c_open)
+    if local_t < t2:
+        frac = min(1.0, max(0.0, (local_t - t1) / max(1e-4, params.clamp_close_sec)))
+        return HerbicideArmCommand(
+            swing_rad=q_pickup,
+            clamp_rad=c_open + (c_closed - c_open) * frac,
+        )
+    if local_t < t3:
+        frac = min(1.0, max(0.0, (local_t - t2) / max(1e-4, windup_dur)))
+        return HerbicideArmCommand(
+            swing_rad=q_pickup + (q_windup - q_pickup) * frac,
+            clamp_rad=c_closed,
+        )
+    return HerbicideArmCommand(swing_rad=q_windup, clamp_rad=c_closed)
+
+
+def herbicide_throw_duration(params: HerbicideThrowParams) -> float:
+    """Duration (s) for static 55 deg pre-open -> 148 deg sharp-brake throw -> flight observation."""
+    q_windup = elevation_deg_to_joint_rad(params.windup_angle_deg)
+    q_release = elevation_deg_to_joint_rad(params.release_angle_deg)
+    throw_dur = abs(q_release - q_windup) / max(1e-3, params.throw_omega_radps)
+    return params.preopen_hold_sec + throw_dur + params.post_release_observe_sec
+
+
+def sample_herbicide_throw(
+    local_t: float,
+    params: HerbicideThrowParams,
+) -> HerbicideArmCommand:
+    """Sample (swing_rad, clamp_rad) for static pre-open (55 deg) & sharp-brake release (148 deg)."""
+    q_windup = elevation_deg_to_joint_rad(params.windup_angle_deg)
+    q_release = elevation_deg_to_joint_rad(params.release_angle_deg)
+    c_open = math.radians(params.clamp_open_deg)
+    c_closed = math.radians(params.clamp_closed_deg)
+
+    t1 = params.preopen_hold_sec
+    throw_dur = abs(q_release - q_windup) / max(1e-3, params.throw_omega_radps)
+    t2 = t1 + throw_dur
+
+    if local_t < t1:
+        return HerbicideArmCommand(swing_rad=q_windup, clamp_rad=c_open)
+    if local_t < t2:
+        frac = min(1.0, max(0.0, (local_t - t1) / max(1e-4, throw_dur)))
+        c_cmd = c_closed if (local_t - t1) < params.throw_clamp_open_delay_sec else c_open
+        return HerbicideArmCommand(
+            swing_rad=q_windup + (q_release - q_windup) * frac,
+            clamp_rad=c_cmd,
+        )
+    return HerbicideArmCommand(swing_rad=q_release, clamp_rad=c_open)
+
+
 def run_herbicide_throw_trial(
     params: HerbicideThrowParams,
     *,

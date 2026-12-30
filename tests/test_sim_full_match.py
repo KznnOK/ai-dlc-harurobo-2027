@@ -1,4 +1,4 @@
-"""Unit and Gazebo Fortress integration tests for full-field Phase A autonomous match."""
+"""Unit and Gazebo Fortress integration tests for full-field Phase B autonomous match."""
 
 from __future__ import annotations
 
@@ -13,11 +13,19 @@ import pytest
 
 from sim.controllers.dice_rotator import LOWER_FRAME_HALF_XY_M
 from sim.controllers.full_match import (
+    ALL_HERBICIDE_JOINTS,
     ALL_MATCH_ACTIVE_JOINTS,
+    BLUE_WEED_ZONE_CENTER_X,
     DICE_MODEL_NAME,
+    HERBICIDE_PICKUP_XY_M,
+    HERBICIDE_TARGET_BOTTLE_NAME,
+    OPPONENT_WEED_BOTTLE_NAMES,
     SAKURA_TARGET_BOTTLE_NAMES,
     TARGET_COMMON_ZONE_SEQUENCE,
+    TARGET_OPPONENT_WEED_NAME,
+    TARGET_OPPONENT_WEED_XY_M,
     WEED_BOTTLE_NAMES,
+    CheckpointLocError,
     FullMatchParams,
     GroundTruthLocalization,
     RecordedFrame,
@@ -34,6 +42,10 @@ from sim.controllers.full_match import (
     sample_full_match_setpoint,
     write_full_match_reports,
 )
+from sim.controllers.herbicide_thrower import (
+    HERBICIDE_BODY_R_M,
+    herbicide_stowed_command,
+)
 from sim.controllers.sakura_hand import SAKURA_BODY_R_M, SAKURA_SLOT_OFFSETS_X_M
 from sim.eval.objects_runner import ObjectPose
 from sim.referee.models import MANKAI_DECLARATION_MSG_TYPE, MANKAI_DECLARATION_TOPIC
@@ -41,7 +53,9 @@ from sim.worlds.field_map import (
     COMMON_ZONE_RAIL_LEFT_MIN_X,
     COMMON_ZONES,
     COURT_INNER_MAX_M,
+    COURT_INNER_MIN_M,
     RED_DICE_SQUARE,
+    RED_HERBICIDE_ZONE,
     RED_SAKURA_ZONE,
     RED_SPAWN_XY,
 )
@@ -57,7 +71,7 @@ def test_mankai_topic_contract() -> None:
     assert MANKAI_DECLARATION_MSG_TYPE == "std_msgs/msg/Bool"
 
 
-def test_sakura_pickup_and_drop_geometry_clearances() -> None:
+def test_sakura_and_herbicide_geometry_clearances() -> None:
     params = FullMatchParams()
 
     # 1. All 6 pickup bottles strictly inside RED_SAKURA_ZONE
@@ -66,15 +80,32 @@ def test_sakura_pickup_and_drop_geometry_clearances() -> None:
     for _name, bx, by in pickups:
         assert RED_SAKURA_ZONE.contains(bx, by, margin=-SAKURA_BODY_R_M)
 
-    # 2. Drop slide within 150 mm actuator limit & robot clears common_rail_left
+    # 2. Target herbicide bottle strictly inside RED_HERBICIDE_ZONE
+    assert RED_HERBICIDE_ZONE.contains(
+        HERBICIDE_PICKUP_XY_M[0], HERBICIDE_PICKUP_XY_M[1], margin=-HERBICIDE_BODY_R_M
+    )
+    # Approach & pickup robot positions clear west wall, north wall, and slalom top bar (Y=5.862)
+    for rx, ry in (params.herbicide_approach_robot_xy_m, params.herbicide_pickup_robot_xy_m):
+        assert rx - LOWER_FRAME_HALF_XY_M > COURT_INNER_MIN_M + 0.200
+        assert ry - LOWER_FRAME_HALF_XY_M > 5.862 + 0.200
+        assert ry + LOWER_FRAME_HALF_XY_M < COURT_INNER_MAX_M - 0.200
+
+    # Shooting point is strictly inside Red court, clear of red_weed_03 and Common Zone rails
+    sx, sy = params.herbicide_shoot_robot_xy_m
+    weed_r = OBJECT_SPECS["weed_bottle"].radius_m
+    assert sx + LOWER_FRAME_HALF_XY_M < RED_WEED_ZONE_CENTER_X - weed_r - 0.200
+    assert sx + LOWER_FRAME_HALF_XY_M < COMMON_ZONE_RAIL_LEFT_MIN_X - 0.400
+    assert TARGET_OPPONENT_WEED_XY_M[0] - sx == pytest.approx(params.herbicide_params.weed_target_x_m)
+    assert sy == pytest.approx(TARGET_OPPONENT_WEED_XY_M[1])
+
+    # 3. Drop slide within 150 mm actuator limit & robot clears common_rail_left
     assert 0.0 <= params.common_drop_slide_m <= 0.150
     assert (params.common_drop_robot_x_m + LOWER_FRAME_HALF_XY_M) < (COMMON_ZONE_RAIL_LEFT_MIN_X - 0.015)
 
-    # 3. All 6 drop slots target Zones 1, 2, 3, 4, 5, 12 and clear weeds, dividers, and north wall
+    # 4. All 6 drop slots target Zones 1, 2, 3, 4, 5, 12 and clear weeds, dividers, and north wall
     drop_slots = build_sakura_drop_plan()
     assert tuple(s.zone_index for s in drop_slots) == TARGET_COMMON_ZONE_SEQUENCE
 
-    weed_r = OBJECT_SPECS["weed_bottle"].radius_m
     for slot in drop_slots:
         zone = COMMON_ZONES[slot.zone_index]
         # Verify exact fork world Y matches expected_bottle_y_m
@@ -98,8 +129,8 @@ def test_full_match_plan_timeline_and_setpoints() -> None:
     params = FullMatchParams(dice_scenario="face6_minus_y_plus90")
     plan = build_full_match_plan(params)
 
-    # Completes comfortably inside official 180 s match time
-    assert 40.0 < plan.total_duration_s < 160.0
+    # Completes comfortably inside official 180 s match time (including herbicide pickup & throw)
+    assert 50.0 < plan.total_duration_s < 160.0
     assert plan.dice_plan.target_face == 6
     assert plan.dice_plan.target_roll_deg == pytest.approx(90.0)
 
@@ -117,30 +148,41 @@ def test_full_match_plan_timeline_and_setpoints() -> None:
         "place_common_zone_4",
         "place_common_zone_5",
         "place_common_zone_12",
+        "navigate_to_herbicide_zone",
+        "pickup_herbicide",
+        "navigate_to_throw_point",
+        "throw_herbicide",
         "mankai_declaration",
     ]
     assert list(plan.phase_bounds.keys()) == expected_phases
 
     sp0 = sample_full_match_setpoint(0.0, plan, params)
+    stowed = herbicide_stowed_command()
     assert (sp0.robot_ref_x_m, sp0.robot_ref_y_m) == pytest.approx(RED_SPAWN_XY)
+    assert sp0.herbicide == stowed
     assert not sp0.declare_mankai
     assert not sp0.done
 
     sp_end = sample_full_match_setpoint(plan.total_duration_s + 0.1, plan, params)
     assert sp_end.declare_mankai
     assert sp_end.done
+    assert sp_end.herbicide == stowed
     assert sp_end.sakura_left.forks_m == pytest.approx((0.045, 0.045, 0.045))
     assert sp_end.sakura_right.forks_m == pytest.approx((0.045, 0.045, 0.045))
 
-    # Verify nominal trajectory AABB has zero outer-frame, opponent-court, or size violations
+    # Verify herbicide arm stays strictly stowed outside herbicide phases AND
+    # nominal trajectory AABB has zero outer-frame, opponent-court, or size violations
     from sim.controllers.full_match import build_referee_snapshots
     from sim.referee.models import RefereeConfig
     from sim.referee.scorer import evaluate_run
 
+    active_herb_phases = {"pickup_herbicide", "navigate_to_throw_point", "throw_herbicide"}
     sample_frames = []
     t_s = 0.0
     while t_s <= plan.total_duration_s:
         sp = sample_full_match_setpoint(t_s, plan, params)
+        if sp.phase not in active_herb_phases:
+            assert sp.herbicide == stowed, f"Herbicide arm not stowed during {sp.phase} at t={t_s:.2f}s"
         sample_frames.append(
             RecordedFrame(
                 sim_time=t_s,
@@ -152,6 +194,7 @@ def test_full_match_plan_timeline_and_setpoints() -> None:
                 slide_left_m=sp.sakura_left.slide_m,
                 slide_right_m=sp.sakura_right.slide_m,
                 mankai_declared=False,
+                herbicide_swing_rad=sp.herbicide.swing_rad,
             )
         )
         t_s += 0.10
@@ -180,15 +223,10 @@ def test_localization_interface_and_omni_controller() -> None:
 def test_inject_full_match_plugins_and_world_sdf() -> None:
     joint_xml = "\n".join(
         [
-            '<joint name="herbicide_swing_joint" type="revolute"/>',
-            '<joint name="herbicide_clamp_left_joint" type="revolute"/>',
-            '<joint name="herbicide_clamp_right_joint" type="revolute"/>',
-            *[
-                f'<joint name="{jn}" type="{"revolute" if "wrist" in jn else "prismatic"}">'
-                f'<axis><xyz>0 0 1</xyz><limit><effort>10</effort><velocity>0.2</velocity></limit></axis>'
-                f"</joint>"
-                for jn in ALL_MATCH_ACTIVE_JOINTS
-            ],
+            f'<joint name="{jn}" type="{"revolute" if ("wrist" in jn or "herbicide" in jn) else "prismatic"}">'
+            f'<axis><xyz>0 0 1</xyz><limit><effort>10</effort><velocity>0.2</velocity></limit></axis>'
+            f"</joint>"
+            for jn in ALL_MATCH_ACTIVE_JOINTS
         ]
     )
     dummy_robot = f'<sdf version="1.7"><model name="harurobo_cad"><link name="base_link"/>{joint_xml}</model></sdf>'
@@ -196,10 +234,10 @@ def test_inject_full_match_plugins_and_world_sdf() -> None:
     injected = inject_full_match_control_plugins(dummy_robot, params)
     model = ET.fromstring(injected)
 
+    assert len(ALL_MATCH_ACTIVE_JOINTS) == 17
     joints = {j.get("name"): j for j in model.findall("joint")}
-    assert joints["herbicide_swing_joint"].get("type") == "fixed"
-    assert joints["herbicide_clamp_left_joint"].get("type") == "fixed"
-    assert joints["herbicide_clamp_right_joint"].get("type") == "fixed"
+    for jn in ALL_HERBICIDE_JOINTS:
+        assert joints[jn].get("type") == "revolute"
     for jn in ALL_MATCH_ACTIVE_JOINTS:
         assert joints[jn].get("type") != "fixed"
 
@@ -210,9 +248,10 @@ def test_inject_full_match_plugins_and_world_sdf() -> None:
     world_xml = generate_full_match_world_sdf(injected, params)
     root = ET.fromstring(world_xml)
     model_names = {m.get("name") for m in root.findall("world/model")}
-    assert {"field", "harurobo_cad", DICE_MODEL_NAME} <= model_names
+    assert {"field", "harurobo_cad", DICE_MODEL_NAME, HERBICIDE_TARGET_BOTTLE_NAME} <= model_names
     assert set(SAKURA_TARGET_BOTTLE_NAMES) <= model_names
     assert set(WEED_BOTTLE_NAMES) <= model_names
+    assert set(OPPONENT_WEED_BOTTLE_NAMES) <= model_names
 
 
 def test_evaluate_full_match_telemetry_and_reports(tmp_path: Path) -> None:
@@ -222,10 +261,20 @@ def test_evaluate_full_match_telemetry_and_reports(tmp_path: Path) -> None:
         wname: ObjectPose(0.0, wname, RED_WEED_ZONE_CENTER_X, wy, weed_z, 0.0, 0.0, 0.0)
         for wname, wy in zip(WEED_BOTTLE_NAMES, RED_WEED_BOTTLE_Y)
     }
+    opp_weeds_standing = {
+        wname: ObjectPose(0.0, wname, BLUE_WEED_ZONE_CENTER_X, wy, 0.0, 0.0, 0.0, 0.0)
+        for wname, wy in zip(OPPONENT_WEED_BOTTLE_NAMES, RED_WEED_BOTTLE_Y)
+    }
+    opp_weeds_toppled = dict(opp_weeds_standing)
+    opp_weeds_toppled[TARGET_OPPONENT_WEED_NAME] = ObjectPose(
+        65.0, TARGET_OPPONENT_WEED_NAME, BLUE_WEED_ZONE_CENTER_X + 0.12, 6.000, 0.04, 0.0, math.radians(82.0), 0.0
+    )
+
     initial_sakura = {
         name: ObjectPose(0.0, name, bx, by, 0.0, 0.0, 0.0, 0.0)
         for name, bx, by in build_sakura_pickup_placements()
     }
+    herb_start = ObjectPose(0.0, HERBICIDE_TARGET_BOTTLE_NAME, HERBICIDE_PICKUP_XY_M[0], HERBICIDE_PICKUP_XY_M[1], 0.0, 0.0, 0.0, 0.0)
     drop_slots = build_sakura_drop_plan()
 
     frames: list[RecordedFrame] = [
@@ -239,6 +288,8 @@ def test_evaluate_full_match_telemetry_and_reports(tmp_path: Path) -> None:
             slide_left_m=0.0,
             slide_right_m=0.0,
             mankai_declared=False,
+            herbicide_pose=herb_start,
+            opponent_weed_poses=dict(opp_weeds_standing),
         ),
         RecordedFrame(
             sim_time=10.0,
@@ -250,6 +301,8 @@ def test_evaluate_full_match_telemetry_and_reports(tmp_path: Path) -> None:
             slide_left_m=0.0,
             slide_right_m=0.0,
             mankai_declared=False,
+            herbicide_pose=herb_start,
+            opponent_weed_poses=dict(opp_weeds_standing),
         ),
     ]
 
@@ -271,23 +324,71 @@ def test_evaluate_full_match_telemetry_and_reports(tmp_path: Path) -> None:
                 slide_left_m=0.0,
                 slide_right_m=0.0,
                 mankai_declared=False,
+                herbicide_pose=herb_start,
+                opponent_weed_poses=dict(opp_weeds_standing),
             )
         )
         t_cur += 5.0
 
+    # Herbicide carry & throw frames
+    frames.append(
+        RecordedFrame(
+            sim_time=t_cur,
+            phase="navigate_to_throw_point",
+            robot=ObjectPose(t_cur, "harurobo_cad", 2.619, 6.000, 0.0, 0.0, 0.0, 0.0),
+            dice=ObjectPose(t_cur, DICE_MODEL_NAME, dx, dy, 0.075, math.pi, 0.0, 0.0),
+            sakura_poses=dict(cur_sakura),
+            weed_poses=weeds,
+            slide_left_m=0.0,
+            slide_right_m=0.0,
+            mankai_declared=False,
+            herbicide_pose=ObjectPose(t_cur, HERBICIDE_TARGET_BOTTLE_NAME, 2.57, 6.000, 0.35, 0.0, 0.0, 0.0),
+            opponent_weed_poses=dict(opp_weeds_standing),
+        )
+    )
+    t_cur += 2.0
+    herb_landed = ObjectPose(t_cur, HERBICIDE_TARGET_BOTTLE_NAME, 3.825, 6.012, 0.05, 0.0, 1.4, 0.0)
+    frames.append(
+        RecordedFrame(
+            sim_time=t_cur,
+            phase="throw_herbicide",
+            robot=ObjectPose(t_cur, "harurobo_cad", 2.619, 6.000, 0.0, 0.0, 0.0, 0.0),
+            dice=ObjectPose(t_cur, DICE_MODEL_NAME, dx, dy, 0.075, math.pi, 0.0, 0.0),
+            sakura_poses=dict(cur_sakura),
+            weed_poses=weeds,
+            slide_left_m=0.0,
+            slide_right_m=0.0,
+            mankai_declared=False,
+            herbicide_pose=herb_landed,
+            opponent_weed_poses=dict(opp_weeds_toppled),
+        )
+    )
+    t_cur += 1.0
     frames.append(
         RecordedFrame(
             sim_time=t_cur,
             phase="mankai_declaration",
-            robot=ObjectPose(t_cur, "harurobo_cad", 2.600, 6.568, 0.0, 0.0, 0.0, 0.5 * math.pi),
+            robot=ObjectPose(t_cur, "harurobo_cad", 2.619, 6.000, 0.0, 0.0, 0.0, 0.0),
             dice=ObjectPose(t_cur, DICE_MODEL_NAME, dx, dy, 0.075, math.pi, 0.0, 0.0),
             sakura_poses=dict(cur_sakura),
             weed_poses=weeds,
             slide_left_m=0.0,
             slide_right_m=0.0,
             mankai_declared=True,
+            herbicide_pose=herb_landed,
+            opponent_weed_poses=dict(opp_weeds_toppled),
         )
     )
+
+    throw_trace = [
+        ObjectPose(t_cur - 1.5, HERBICIDE_TARGET_BOTTLE_NAME, 2.70, 6.000, 0.50, 0.0, 0.0, 0.0),
+        ObjectPose(t_cur - 1.3, HERBICIDE_TARGET_BOTTLE_NAME, 3.45, 6.005, 0.42, 0.0, 0.0, 0.0),
+        ObjectPose(t_cur - 1.1, HERBICIDE_TARGET_BOTTLE_NAME, 3.825, 6.012, 0.09, 0.0, 1.2, 0.0),
+    ]
+    ckpts = [
+        CheckpointLocError("pickup_herbicide", 60.0, 1.8, 1.2, -1.3, 0.05),
+        CheckpointLocError("throw_herbicide", 62.0, 2.1, -1.5, 1.5, -0.08),
+    ]
 
     report, ref_result = evaluate_full_match_telemetry(
         dice_scenario="face6_minus_y_plus90",
@@ -297,6 +398,8 @@ def test_evaluate_full_match_telemetry_and_reports(tmp_path: Path) -> None:
         mankai_declared_time_s=t_cur,
         timed_out=False,
         fatal_errors=(),
+        herbicide_throw_trace=throw_trace,
+        checkpoint_loc_errors=ckpts,
     )
     assert report.passed, f"Unexpected failures: {report.failure_reasons}"
     assert report.total_score == 480
@@ -307,20 +410,30 @@ def test_evaluate_full_match_telemetry_and_reports(tmp_path: Path) -> None:
     assert report.gobuzaki_achieved
     assert report.mankai_achieved
     assert report.mankai_declared
+    assert report.opponent_weeds_knocked_down_count == 1
+    assert report.opponent_weeds_knocked_down_names == (TARGET_OPPONENT_WEED_NAME,)
+    assert report.herbicide_throw is not None
+    assert report.herbicide_throw.pickup_succeeded
+    assert report.herbicide_throw.cleared_wood_frames
+    assert report.herbicide_throw.target_weed_toppled
+    assert len(report.checkpoint_localization_errors) == 2
 
     json_path, md_path = write_full_match_reports(report, ref_result, tmp_path)
     loaded = json.loads(json_path.read_text(encoding="utf-8"))
     assert loaded["total_score"] == 480
     assert loaded["passed"] is True
+    assert loaded["herbicide_throw"]["target_weed_toppled"] is True
     md_text = md_path.read_text(encoding="utf-8")
-    assert "Full-Field Autonomous Match Report" in md_text
+    assert "Phase B: All 3 Mechanisms" in md_text
+    assert "Herbicide Pickup & Opponent Weed Throw Result" in md_text
+    assert "Checkpoint Localization Errors" in md_text
     assert "/referee/mankai_declaration" in md_text
     assert "480 / 480 pts" in md_text
     assert render_full_match_report_markdown(report, ref_result) == md_text
 
 
 @pytest.mark.gazebo
-def test_full_field_phase_a_autonomous_match_gazebo() -> None:
+def test_full_field_phase_b_autonomous_match_gazebo() -> None:
     if shutil.which("ign") is None:
         pytest.skip("Gazebo Fortress (`ign`) not available in this environment")
 
@@ -348,6 +461,7 @@ def test_full_field_phase_a_autonomous_match_gazebo() -> None:
     assert report.localization_metrics["yaw_rmse_deg"] <= 1.5, (
         f"Yaw RMSE exceeded 1.5 deg: {report.localization_metrics}"
     )
+    assert len(report.checkpoint_localization_errors) == 2
     assert report.violation_count == 0, f"Referee violations: {report.violation_codes} / {report.failure_reasons}"
     assert report.final_dice_face == 6 and report.dice_changed, f"Dice failed: {report.failure_reasons}"
     assert report.scores["dice_change"] == 20
@@ -355,6 +469,12 @@ def test_full_field_phase_a_autonomous_match_gazebo() -> None:
     assert report.sakura_placed_zones == TARGET_COMMON_ZONE_SEQUENCE
     assert report.gobuzaki_achieved
     assert report.mankai_achieved
+    assert report.herbicide_throw is not None
+    assert report.herbicide_throw.pickup_succeeded, f"Herbicide pickup failed: {report.herbicide_throw}"
+    assert report.herbicide_throw.cleared_wood_frames, f"Wood clearance failed: {report.herbicide_throw}"
+    assert report.herbicide_throw.target_weed_toppled, f"Opponent weed not toppled: {report.herbicide_throw}"
+    assert report.opponent_weeds_knocked_down_count >= 1
+    assert TARGET_OPPONENT_WEED_NAME in report.opponent_weeds_knocked_down_names
     assert report.mankai_topic_published and report.mankai_topic_received and report.mankai_declared
     assert report.own_weeds_grounded_count == 3
     assert report.total_score == 480
