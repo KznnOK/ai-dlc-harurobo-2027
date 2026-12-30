@@ -1,27 +1,23 @@
 # プロジェクト状態（最新スナップショット）
 
-- **最終更新日**: 2026-12-29
-- **フェーズ**: 計測輪＋IMU＋2D LiDAR の CAD/URDF 搭載およびセンサベース自己位置推定による自律移動（Issue #39）
+- **最終更新日**: 2026-12-30
+- **フェーズ**: v2 Step 1 — 現実的スペックでのノンストップ円弧・連続曲線走行制御と案 B フルルート走破検証（Issue #43）
 
 ## 現行資産
-- **センサベース自己位置推定 (`sim/localization/`)**:
-  - `field_segments.py`: 公式 38×89 mm 木枠から 2D 壁線分マップを生成し高速レイキャスト・最近傍壁マッチングを提供
-  - `sensor_sim.py`: 直交 2 輪計測輪（Ø38 mm / 1024 PPR 量子化・スケール誤差・微小スリップ）＋IMU（バイアス・白色ノイズ）＋前面 1 台 2D LiDAR（z=70 mm・±100°・200° FOV・8 mm ノイズ・動的障害物込み）のプラント側シミュレータ
-  - `ekf_localizer.py`: 真値を完全遮断した計測輪＋IMU デッドレコニング＋2D LiDAR 木枠スキャンマッチング IEKF（`SensorFusionLocalization`）と推定誤差評価（`LocalizationMetrics`）
-- **審判・自動採点モジュール (`sim/referee/`)**: 純 Python ルール評価基盤（`models.py`, `scorer.py`, `report.py`）＋満開宣言 ROS 2 トピック契約（`/referee/mankai_declaration`）
-- **統合自動運転・機構物理コントローラ (`sim/controllers/`)**:
-  - `full_match.py`: センサベース自己位置推定デフォルト（`--localization sensor`）によるフルフィールド自律移動（サイコロ「6」変更 → 左右桜 6 本回収 → 共通ゾーン 1〜5・12 配置 → 満開宣言 480 点・違反ゼロ）＋ `--gui` 再生（完了時完全停止・長時間タイムアウト対応）
-  - `herbicide_thrower.py` / `sakura_hand.py` / `dice_rotator.py`: 全 3 機構の単体物理検証済み
-- **Python CAD (`cad/`) & ロボット URDF**: `build123d` 2 段レイアウトに下段直交計測輪×2・IMU・前面 1 台 2D LiDAR（z=70 mm・200° FOV）を統合（下段 464×452 mm ≤ 480 mm・全 16 姿勢 3D 干渉ゼロ・`harurobo_cad.urdf.xacro` 連携）
-- **フィールド・ROS 2・CI・ドキュメント**: `sim/worlds/`, `src/harurobo_control/`, `sim-ci.yml`, `cad-ci.yml`, `docs/wsl2_gazebo_gui.md`, `docs/rules.md`, `docs/decisions.md`, `docs/memory.md`
-
-## 運用メモ
-- 重い Gazebo 評価は GitHub Actions の Docker（または WSL2 直接 / Docker GUI）のみ。Antigravity では実行しない
-- 寸法・センサ配置変更時は `cad/spec.py` 等を編集し `python3 -m cad.export --output-dir cad/build` を再実行
+- **連続曲線走行制御モジュール (`sim/navigation/curve_tracker.py`)**:
+  - 実機 16 kg 級 4 輪オムニのハード制約（`v_max <= 2.5 m/s`・`a_max <= 3.5 m/s²`・`omega_max <= 4.0 rad/s`・連続ジャーク制限）を強制検証する `DriveLimits`
+  - 公式 38×89 mm 木枠に対する有向フットプリント最小クリアランス検査（`FieldObstacleMap`）
+  - 大半径円弧フィレット連続曲線生成（`build_fillet_curve_path`）・曲率ベース速度計画＋並進同時最小ジャーク旋回（`plan_time_optimal_profile`）・Pure Pursuit＋ホロノミック追従＋ジャーク制限器（`CurveTracker`、真値完全遮断 AST 検証済み）
+- **v2 Step 1 フルルート評価・GUI ランナー (`sim/controllers/v2_curve_drive.py`)**:
+  - 上物 3 機構（サイコロ・除草剤・桜ハンド）を `stowed` 姿勢で `fixed` 固定し、PR #40 の単一 2D LiDAR＋計測輪 2 輪＋IMU の IEKF 推定値のみで案 B フルルート（スタート→サイコロ→除草剤回収→投擲点→スラローム北上→桜ゾーン→スラローム南下［桜 6 本運搬想定］→共通ゾーン 1〜6→北端ゴール）をノンストップ走破
+  - `/clock` 完全同期・WSL2 Gazebo GUI（`--gui`）リアルタイム再生・完了時ゼロ速度停止・桜運搬区間の横 G / 合成加速度 / 角加速度 / ジャーク / 最小木枠クリアランス定量レポート出力（CI Job Summary 連携）
+- **センサベース自己位置推定 (`sim/localization/`)**: 単一前面 2D LiDAR（z=70 mm・200° FOV）＋直交 2 輪計測輪＋IMU の IEKF（真値遮断）
+- **審判・自動採点 (`sim/referee/`) & 既存単体機構 (`sim/controllers/`)**: `full_match.py`, `herbicide_thrower.py`, `sakura_hand.py`, `dice_rotator.py`
+- **Python CAD (`cad/`) & フィールド・ROS 2・CI**: `build123d` 2 段レイアウト（下段 464×452 mm・全 16 姿勢 3D 干渉ゼロ）、`sim/worlds/`, `src/harurobo_control/`, `sim-ci.yml`, `cad-ci.yml`
 
 ## 次のタスク
-1. センサベース自己位置推定（Issue #39）の CI（`cad-verify` / `sim-eval`）結果確認・WSL2 GUI 確認
-2. 除草剤投擲を含むフル試合統合（桜＋除草剤＋サイコロ＋センサベース自己位置推定）
+1. v2 Step 1（Issue #43）の Gazebo CI（`sim-eval` / `cad-verify`）グリーン確認および WSL2 `--gui` 目視確認
+2. v2 Step 2：桜運搬区間の実測横 G・ジャーク基準値に基づく上物機構ハード設計の見直し・統合
 3. 競技オブジェクト暫定パラメータ（`objects_spec.py` 内 `[PROVISIONAL]`）の実測値反映と実機 I/F 設計
 
 ## ブロッカー（なければ「なし」）
