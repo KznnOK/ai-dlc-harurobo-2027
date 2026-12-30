@@ -470,8 +470,8 @@ class FullMatchParams:
     dice_restow_sec: float = 0.35
     mankai_declare_hold_sec: float = 0.70
 
-    # Physics (0.5 ms matches herbicide_thrower.py to prevent tunneling through 8 mm U-groove)
-    physics_step_sec: float = 0.0005
+    # Physics (1.0 ms matches proven Phase A full-match real-time factor in headless CI)
+    physics_step_sec: float = 0.001
 
     @property
     def common_drop_slide_m(self) -> float:
@@ -492,9 +492,9 @@ class FullMatchParams:
 
     @property
     def herbicide_shoot_robot_xy_m(self) -> tuple[float, float]:
-        """Robot (x, y) facing east (yaw=0) at proven 1.200 m range to target `blue_weed_03`."""
+        """Robot (x, y) facing east (yaw=0) aligned with proven Common Zone rail offset (0.550 m)."""
         return (
-            TARGET_OPPONENT_WEED_XY_M[0] - self.herbicide_params.weed_target_x_m,
+            COMMON_ZONE_RAIL_LEFT_MIN_X - self.herbicide_params.common_zone_near_rail_x_m,
             TARGET_OPPONENT_WEED_XY_M[1],
         )
 

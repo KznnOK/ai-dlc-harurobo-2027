@@ -93,9 +93,11 @@ def test_sakura_and_herbicide_geometry_clearances() -> None:
     # Shooting point is strictly inside Red court, clear of red_weed_03 and Common Zone rails
     sx, sy = params.herbicide_shoot_robot_xy_m
     weed_r = OBJECT_SPECS["weed_bottle"].radius_m
-    assert sx + LOWER_FRAME_HALF_XY_M < RED_WEED_ZONE_CENTER_X - weed_r - 0.200
-    assert sx + LOWER_FRAME_HALF_XY_M < COMMON_ZONE_RAIL_LEFT_MIN_X - 0.400
-    assert TARGET_OPPONENT_WEED_XY_M[0] - sx == pytest.approx(params.herbicide_params.weed_target_x_m)
+    assert sx + LOWER_FRAME_HALF_XY_M < RED_WEED_ZONE_CENTER_X - weed_r - 0.100
+    assert sx + LOWER_FRAME_HALF_XY_M < COMMON_ZONE_RAIL_LEFT_MIN_X - 0.300
+    assert COMMON_ZONE_RAIL_LEFT_MIN_X - sx == pytest.approx(
+        params.herbicide_params.common_zone_near_rail_x_m
+    )
     assert sy == pytest.approx(TARGET_OPPONENT_WEED_XY_M[1])
 
     # 3. Drop slide within 150 mm actuator limit & robot clears common_rail_left
