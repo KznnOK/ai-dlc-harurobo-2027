@@ -92,12 +92,19 @@ def test_sakura_and_herbicide_geometry_clearances() -> None:
         assert ry - LOWER_FRAME_HALF_XY_M > 5.862 + 0.200
         assert ry + LOWER_FRAME_HALF_XY_M < COURT_INNER_MAX_M - 0.200
 
-    # On-route shooting point is well west of Common Zone rails (no close-range detour!)
+    # On-route diagonal shooting point is well west of Common Zone rails and avoids red_weed_03 line of fire
     sx, sy = params.herbicide_shoot_robot_xy_m
     weed_r = OBJECT_SPECS["weed_bottle"].radius_m
     assert sx + LOWER_FRAME_HALF_XY_M < RED_WEED_ZONE_CENTER_X - weed_r - 0.300
     assert (COMMON_ZONE_RAIL_LEFT_MIN_X - sx) >= params.min_throw_rail_clearance_x_m
-    assert sy == pytest.approx(TARGET_OPPONENT_WEED_XY_M[1])
+    assert sy == pytest.approx(HERBICIDE_PICKUP_XY_M[1])
+    # Line of fire from (sx, sy) to blue_weed_03 (3.819, 6.000) clears red_weed_03 (3.181, 6.000) horizontally
+    frac_at_red_weed = (RED_WEED_ZONE_CENTER_X - sx) / (TARGET_OPPONENT_WEED_XY_M[0] - sx)
+    y_at_red_weed = sy + (TARGET_OPPONENT_WEED_XY_M[1] - sy) * frac_at_red_weed
+    assert abs(y_at_red_weed - RED_WEED_BOTTLE_Y[2]) >= 0.150, (
+        f"Herbicide line of fire passes too close to red_weed_03: dy={abs(y_at_red_weed - RED_WEED_BOTTLE_Y[2]):.3f}m"
+    )
+    assert params.herbicide_shoot_yaw_rad < -0.10
 
     # 3. Drop slide within 150 mm actuator limit & robot clears common_rail_left
     assert 0.0 <= params.common_drop_slide_m <= 0.150
@@ -590,6 +597,116 @@ def test_hard_asserts_reject_slow_wrong_order_downward_or_close_throw() -> None:
     assert not rep_close.passed
     assert any("too close" in r.lower() for r in rep_close.failure_reasons)
 
+    # 5. Any single own weed toppled or displaced -> FAIL
+    frames_weed, trace_ok, t_end = _make_synthetic_match_frames()
+    disturbed_weeds = dict(frames_weed[-1].weed_poses)
+    disturbed_weeds["red_weed_03"] = ObjectPose(
+        t_end, "red_weed_03", RED_WEED_ZONE_CENTER_X + 0.08, 6.000, 0.04, 0.0, math.radians(75.0), 0.0
+    )
+    frames_weed[-1] = RecordedFrame(
+        sim_time=frames_weed[-1].sim_time,
+        phase=frames_weed[-1].phase,
+        robot=frames_weed[-1].robot,
+        dice=frames_weed[-1].dice,
+        sakura_poses=frames_weed[-1].sakura_poses,
+        weed_poses=disturbed_weeds,
+        slide_left_m=0.0,
+        slide_right_m=0.0,
+        mankai_declared=True,
+        herbicide_pose=frames_weed[-1].herbicide_pose,
+        opponent_weed_poses=frames_weed[-1].opponent_weed_poses,
+    )
+    rep_weed, _ = evaluate_full_match_telemetry(
+        dice_scenario="face6_minus_y_plus90",
+        frames=frames_weed,
+        mankai_topic_published=True,
+        mankai_topic_received=True,
+        mankai_declared_time_s=t_end,
+        timed_out=False,
+        fatal_errors=(),
+        herbicide_throw_trace=trace_ok,
+    )
+    assert not rep_weed.passed
+    assert any("red_weed_03" in r for r in rep_weed.failure_reasons)
+
+    # 6. Duplicate sakura bottles in the same Common Zone slot -> FAIL
+    frames_dup, trace_ok, t_end = _make_synthetic_match_frames()
+    dup_sakura = dict(frames_dup[-1].sakura_poses)
+    dup_sakura["red_sakura_02"] = ObjectPose(
+        t_end, "red_sakura_02", 3.500, dup_sakura["red_sakura_01"].y + 0.02, 0.0, 0.0, 0.0, 0.0
+    )
+    frames_dup[-1] = RecordedFrame(
+        sim_time=frames_dup[-1].sim_time,
+        phase=frames_dup[-1].phase,
+        robot=frames_dup[-1].robot,
+        dice=frames_dup[-1].dice,
+        sakura_poses=dup_sakura,
+        weed_poses=frames_dup[-1].weed_poses,
+        slide_left_m=0.0,
+        slide_right_m=0.0,
+        mankai_declared=True,
+        herbicide_pose=frames_dup[-1].herbicide_pose,
+        opponent_weed_poses=frames_dup[-1].opponent_weed_poses,
+    )
+    rep_dup, _ = evaluate_full_match_telemetry(
+        dice_scenario="face6_minus_y_plus90",
+        frames=frames_dup,
+        mankai_topic_published=True,
+        mankai_topic_received=True,
+        mankai_declared_time_s=t_end,
+        timed_out=False,
+        fatal_errors=(),
+        herbicide_throw_trace=trace_ok,
+    )
+    assert not rep_dup.passed
+    assert any("unique" in r.lower() for r in rep_dup.failure_reasons)
+
+
+def test_continuous_slalom_polyline_and_clearance_guarantees() -> None:
+    """Verify continuous non-stop via-point traversal, bounded loaded accel, and wood/weed clearances."""
+    from sim.worlds.generate_field_sdf import build_wood_frame_boxes
+
+    params = FullMatchParams()
+    plan = build_full_match_plan(params)
+
+    # Slalom segments must be continuous blended polylines (no stop-and-go at intermediate via-points)
+    unloaded_slalom = [s for s in plan.segments if s.phase == "navigate_to_sakura_zone" and s.kind == "polyline"]
+    loaded_slalom = [s for s in plan.segments if s.phase == "transport_to_common_zones" and s.kind == "polyline"]
+    assert len(unloaded_slalom) == 1 and unloaded_slalom[0].polyline is not None
+    assert len(loaded_slalom) == 1 and loaded_slalom[0].polyline is not None
+    assert unloaded_slalom[0].polyline.via_point_min_speed_mps >= 0.80
+    assert loaded_slalom[0].polyline.via_point_min_speed_mps >= 0.40
+    assert loaded_slalom[0].polyline.peak_accel_mps2 <= params.nav_loaded_slalom_accel_mps2 + 0.15
+
+    # Verify >= 50 mm clearance to slalom wood frames and >= 40 mm to all 3 own weeds along entire plan
+    boxes = build_wood_frame_boxes()
+    slalom_boxes = [b for b in boxes if "slalom" in b.name or b.name in ("wall_west", "red_area1_divider")]
+    weed_r = OBJECT_SPECS["weed_bottle"].radius_m
+    for phase_check in ("navigate_to_sakura_zone", "transport_to_common_zones"):
+        t0, t1 = plan.phase_bounds[phase_check]
+        t_s = t0
+        hx = 0.331 if phase_check == "transport_to_common_zones" else 0.240
+        while t_s <= t1:
+            sp = sample_full_match_setpoint(t_s, plan, params)
+            for b in slalom_boxes:
+                dx = max(0.0, b.x_min - (sp.robot_ref_x_m + hx), (sp.robot_ref_x_m - hx) - b.x_max)
+                dy = max(0.0, b.y_min - (sp.robot_ref_y_m + 0.240), (sp.robot_ref_y_m - 0.240) - b.y_max)
+                assert math.hypot(dx, dy) >= 0.050, (
+                    f"Slalom clearance < 50 mm in {phase_check} at t={t_s:.2f}s vs {b.name}"
+                )
+            t_s += 0.02
+
+    t_s = 0.0
+    while t_s <= plan.total_duration_s:
+        sp = sample_full_match_setpoint(t_s, plan, params)
+        for wy in RED_WEED_BOTTLE_Y:
+            dx = max(0.0, abs(sp.robot_ref_x_m - RED_WEED_ZONE_CENTER_X) - LOWER_FRAME_HALF_XY_M)
+            dy = max(0.0, abs(sp.robot_ref_y_m - wy) - LOWER_FRAME_HALF_XY_M)
+            assert (math.hypot(dx, dy) - weed_r) >= 0.040, (
+                f"Robot clears own weed by < 40 mm in {sp.phase} at t={t_s:.2f}s"
+            )
+        t_s += 0.02
+
 
 @pytest.mark.gazebo
 def test_full_field_phase_b_autonomous_match_gazebo() -> None:
@@ -635,6 +752,9 @@ def test_full_field_phase_b_autonomous_match_gazebo() -> None:
     assert report.scores["dice_change"] == 20
     assert report.sakura_placed_count == 6, f"Sakura placement failed: {report.sakura_bottles}"
     assert all(b.upright_grounded and b.common_zone is not None for b in report.sakura_bottles)
+    assert len({b.common_zone for b in report.sakura_bottles}) == 6, (
+        f"Duplicate sakura slots detected: {report.sakura_bottles}"
+    )
     assert report.sakura_placed_zones == TARGET_COMMON_ZONE_SEQUENCE
     assert report.gobuzaki_achieved
     assert report.mankai_achieved

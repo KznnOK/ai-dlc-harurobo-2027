@@ -319,10 +319,10 @@ def build_sakura_drop_plan() -> tuple[SakuraDropSlot, ...]:
     """
     return (
         SakuraDropSlot(1, "left", 1, 1.290, -0.5 * math.pi, 1.290),
-        SakuraDropSlot(2, "left", 0, 1.649, -0.5 * math.pi, 1.731),
+        SakuraDropSlot(2, "left", 0, 1.675, -0.5 * math.pi, 1.757),
         SakuraDropSlot(3, "left", 2, 2.313, -0.5 * math.pi, 2.231),
         SakuraDropSlot(4, "right", 1, 2.650, 0.5 * math.pi, 2.650),
-        SakuraDropSlot(5, "right", 0, 3.313, 0.5 * math.pi, 3.231),
+        SakuraDropSlot(5, "right", 0, 3.290, 0.5 * math.pi, 3.208),
         SakuraDropSlot(12, "right", 2, 6.568, 0.5 * math.pi, 6.650),
     )
 
@@ -423,71 +423,547 @@ def compute_omni_body_cmd(
 
 
 # =============================================================================
+# Jerk-Limited S-Curve (7-Segment) & Continuous Corner-Blended Polyline Planner
+# =============================================================================
+def _scurve_params(
+    dist: float,
+    v_max: float,
+    a_max: float,
+    j_max: float,
+) -> tuple[float, float, float, float]:
+    """Compute `(t_j, t_a, t_v, j_eff)` for a symmetric 7-segment jerk-limited S-curve."""
+    d = abs(dist)
+    if d <= 1e-9 or v_max <= 1e-9 or a_max <= 1e-9 or j_max <= 1e-9:
+        return (0.0, 0.0, 0.0, 0.0)
+
+    v_tri = (a_max * a_max) / j_max
+    if v_max <= v_tri:
+        t_j = math.sqrt(v_max / j_max)
+        if 2.0 * v_max * t_j <= d:
+            t_v = (d - 2.0 * v_max * t_j) / v_max
+            return (t_j, 0.0, t_v, j_max)
+        t_j_short = (d / (2.0 * j_max)) ** (1.0 / 3.0)
+        return (t_j_short, 0.0, 0.0, j_max)
+
+    t_j = a_max / j_max
+    t_a = (v_max - v_tri) / a_max
+    d_acc = 0.5 * v_max * (2.0 * t_j + t_a)
+    if 2.0 * d_acc <= d:
+        t_v = (d - 2.0 * d_acc) / v_max
+        return (t_j, t_a, t_v, j_max)
+
+    # Solve a_max * (t_a^2 + 3*t_j*t_a + 2*t_j^2) = d for t_a >= 0
+    disc = t_j * t_j + 4.0 * d / a_max
+    t_a_lim = 0.5 * (-3.0 * t_j + math.sqrt(max(0.0, disc)))
+    if t_a_lim >= 0.0:
+        return (t_j, t_a_lim, 0.0, j_max)
+    t_j_short = (d / (2.0 * j_max)) ** (1.0 / 3.0)
+    return (t_j_short, 0.0, 0.0, j_max)
+
+
+def scurve_move_duration(dist: float, v_max: float, a_max: float, j_max: float) -> float:
+    """Return total duration (s) of a 7-segment jerk-limited S-curve move."""
+    if j_max <= 1e-9:
+        return trapezoid_move_duration(dist, v_max, a_max)
+    t_j, t_a, t_v, _ = _scurve_params(dist, v_max, a_max, j_max)
+    return 4.0 * t_j + 2.0 * t_a + t_v
+
+
+def sample_scurve_move(
+    local_t: float,
+    start: float,
+    end: float,
+    v_max: float,
+    a_max: float,
+    j_max: float,
+) -> tuple[float, float]:
+    """Sample `(pos, vel)` along a symmetric 7-segment jerk-limited S-curve."""
+    if j_max <= 1e-9:
+        return sample_trapezoid_move(local_t, start, end, v_max, a_max)
+    delta = end - start
+    dist = abs(delta)
+    if dist <= 1e-9:
+        return (end, 0.0)
+    sign = 1.0 if delta >= 0.0 else -1.0
+    t_j, t_a, t_v, j_eff = _scurve_params(dist, v_max, a_max, j_max)
+    total_t = 4.0 * t_j + 2.0 * t_a + t_v
+    if local_t <= 0.0:
+        return (start, 0.0)
+    if local_t >= total_t:
+        return (end, 0.0)
+
+    a_peak = j_eff * t_j
+    seg_specs = (
+        (t_j, j_eff),
+        (t_a, 0.0),
+        (t_j, -j_eff),
+        (t_v, 0.0),
+        (t_j, -j_eff),
+        (t_a, 0.0),
+        (t_j, j_eff),
+    )
+    t_rem = local_t
+    s = 0.0
+    v = 0.0
+    a = 0.0
+    for dur, jerk in seg_specs:
+        if dur <= 1e-12:
+            continue
+        if t_rem <= dur:
+            dt = t_rem
+            s += v * dt + 0.5 * a * dt * dt + (1.0 / 6.0) * jerk * dt * dt * dt
+            v += a * dt + 0.5 * jerk * dt * dt
+            return (start + sign * min(dist, max(0.0, s)), sign * max(0.0, v))
+        s += v * dur + 0.5 * a * dur * dur + (1.0 / 6.0) * jerk * dur * dur * dur
+        v += a * dur + 0.5 * jerk * dur * dur
+        a += jerk * dur
+        # Clamp tiny floating drift at flat segments
+        if abs(a) < 1e-10:
+            a = 0.0
+        elif abs(a) > a_peak:
+            a = math.copysign(a_peak, a)
+        t_rem -= dur
+    return (end, 0.0)
+
+
+@dataclass(frozen=True)
+class _PathPrimitive:
+    """Line or circular fillet arc primitive parameterized by arc length."""
+
+    kind: Literal["line", "arc"]
+    s_start: float
+    length: float
+    x0: float
+    y0: float
+    tx: float
+    ty: float
+    cx: float = 0.0
+    cy: float = 0.0
+    radius: float = 0.0
+    ang0: float = 0.0
+    ang_dir: float = 1.0  # +1 CCW, -1 CW
+
+    @property
+    def curvature(self) -> float:
+        return (1.0 / self.radius) if (self.kind == "arc" and self.radius > 1e-9) else 0.0
+
+    def sample(self, local_s: float) -> tuple[float, float, float, float]:
+        """Return `(x, y, ux, uy)` at `local_s in [0, length]`."""
+        ls = min(self.length, max(0.0, local_s))
+        if self.kind == "line":
+            return (self.x0 + ls * self.tx, self.y0 + ls * self.ty, self.tx, self.ty)
+        ang = self.ang0 + self.ang_dir * (ls / self.radius)
+        ca, sa = math.cos(ang), math.sin(ang)
+        x = self.cx + self.radius * ca
+        y = self.cy + self.radius * sa
+        ux = -self.ang_dir * sa
+        uy = self.ang_dir * ca
+        return (x, y, ux, uy)
+
+
+@dataclass(frozen=True)
+class BlendedPolylinePath:
+    """Continuous corner-blended, jerk-limited 2D holonomic trajectory with simultaneous yaw."""
+
+    waypoints: tuple[tuple[float, float], ...]
+    blend_radius_m: float
+    total_length_m: float
+    duration_s: float
+    dt_s: float
+    xs: tuple[float, ...]
+    ys: tuple[float, ...]
+    vxs: tuple[float, ...]
+    vys: tuple[float, ...]
+    yaws: tuple[float, ...]
+    wzs: tuple[float, ...]
+    via_point_min_speed_mps: float
+    peak_accel_mps2: float
+    peak_jerk_mps3: float
+
+    def sample(self, local_t: float) -> tuple[float, float, float, float, float, float]:
+        """Return `(x, y, vx, vy, yaw, wz)` at `local_t in [0, duration_s]`."""
+        if not self.xs:
+            return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        if local_t <= 0.0:
+            return (self.xs[0], self.ys[0], self.vxs[0], self.vys[0], self.yaws[0], self.wzs[0])
+        if local_t >= self.duration_s:
+            return (self.xs[-1], self.ys[-1], 0.0, 0.0, self.yaws[-1], 0.0)
+        fidx = local_t / self.dt_s
+        i0 = min(len(self.xs) - 2, max(0, int(fidx)))
+        alpha = min(1.0, max(0.0, fidx - i0))
+        i1 = i0 + 1
+        x = self.xs[i0] + (self.xs[i1] - self.xs[i0]) * alpha
+        y = self.ys[i0] + (self.ys[i1] - self.ys[i0]) * alpha
+        vx = self.vxs[i0] + (self.vxs[i1] - self.vxs[i0]) * alpha
+        vy = self.vys[i0] + (self.vys[i1] - self.vys[i0]) * alpha
+        yaw = self.yaws[i0] + (self.yaws[i1] - self.yaws[i0]) * alpha
+        wz = self.wzs[i0] + (self.wzs[i1] - self.wzs[i0]) * alpha
+        return (x, y, vx, vy, yaw, wz)
+
+
+def _build_blended_primitives(
+    waypoints: Sequence[tuple[float, float]],
+    blend_radius_m: float,
+) -> tuple[list[_PathPrimitive], float]:
+    """Convert polyline waypoints into C1-continuous line + circular fillet arc primitives."""
+    pts: list[tuple[float, float]] = [waypoints[0]]
+    for pt in waypoints[1:]:
+        if math.hypot(pt[0] - pts[-1][0], pt[1] - pts[-1][1]) > 1e-6:
+            pts.append(pt)
+    if len(pts) < 2:
+        return ([], 0.0)
+
+    n = len(pts)
+    trims: list[float] = [0.0] * n
+    for i in range(1, n - 1):
+        ax, ay = pts[i - 1]
+        bx, by = pts[i]
+        cx, cy = pts[i + 1]
+        lin = math.hypot(bx - ax, by - ay)
+        lout = math.hypot(cx - bx, cy - by)
+        if lin <= 1e-6 or lout <= 1e-6:
+            continue
+        uix, uiy = (bx - ax) / lin, (by - ay) / lin
+        uox, uoy = (cx - bx) / lout, (cy - by) / lout
+        dot = max(-1.0, min(1.0, uix * uox + uiy * uoy))
+        turn = math.acos(dot)
+        if turn <= 1e-3 or turn >= (math.pi - 1e-3):
+            continue
+        trims[i] = min(blend_radius_m, 0.45 * lin, 0.45 * lout)
+
+    prims: list[_PathPrimitive] = []
+    s_acc = 0.0
+    for i in range(n - 1):
+        ax, ay = pts[i]
+        bx, by = pts[i + 1]
+        seg_len = math.hypot(bx - ax, by - ay)
+        ux, uy = (bx - ax) / seg_len, (by - ay) / seg_len
+        t0 = trims[i]
+        t1 = trims[i + 1]
+        line_len = seg_len - t0 - t1
+        if line_len > 1e-6:
+            prims.append(
+                _PathPrimitive(
+                    kind="line",
+                    s_start=s_acc,
+                    length=line_len,
+                    x0=ax + t0 * ux,
+                    y0=ay + t0 * uy,
+                    tx=ux,
+                    ty=uy,
+                )
+            )
+            s_acc += line_len
+
+        if i + 1 < n - 1 and trims[i + 1] > 1e-6:
+            px, py = pts[i + 1]
+            nx_, ny_ = pts[i + 2]
+            lout = math.hypot(nx_ - px, ny_ - py)
+            uox, uoy = (nx_ - px) / lout, (ny_ - py) / lout
+            dot = max(-1.0, min(1.0, ux * uox + uy * uoy))
+            turn = math.acos(dot)
+            cross = ux * uoy - uy * uox
+            ang_dir = 1.0 if cross >= 0.0 else -1.0
+            d = trims[i + 1]
+            radius = d / max(1e-6, math.tan(0.5 * turn))
+            # Arc start point A = P - d*u_in; normal towards arc center = (-ang_dir*uy, ang_dir*ux)
+            sx = px - d * ux
+            sy = py - d * uy
+            nx_in = -ang_dir * uy
+            ny_in = ang_dir * ux
+            center_x = sx + radius * nx_in
+            center_y = sy + radius * ny_in
+            ang0 = math.atan2(sy - center_y, sx - center_x)
+            arc_len = radius * turn
+            prims.append(
+                _PathPrimitive(
+                    kind="arc",
+                    s_start=s_acc,
+                    length=arc_len,
+                    x0=sx,
+                    y0=sy,
+                    tx=ux,
+                    ty=uy,
+                    cx=center_x,
+                    cy=center_y,
+                    radius=radius,
+                    ang0=ang0,
+                    ang_dir=ang_dir,
+                )
+            )
+            s_acc += arc_len
+    return (prims, s_acc)
+
+
+def build_blended_polyline_path(
+    waypoints: Sequence[tuple[float, float]],
+    *,
+    blend_radius_m: float,
+    v_max: float,
+    a_max: float,
+    j_max: float,
+    a_lat_max: float | None = None,
+    yaw0: float = 0.0,
+    yaw1: float | None = None,
+    w_max: float = 0.0,
+    alpha_max: float = 0.0,
+    j_yaw_max: float = 0.0,
+    min_dur: float = 0.0,
+    dt_s: float = 0.005,
+) -> BlendedPolylinePath:
+    """Build a continuous corner-blended, curvature- & jerk-limited 2D holonomic trajectory."""
+    prims, total_len = _build_blended_primitives(waypoints, blend_radius_m)
+    target_yaw = yaw0 if yaw1 is None else yaw0 + _wrap_angle(yaw1 - yaw0)
+    if not prims or total_len <= 1e-6:
+        x0, y0 = waypoints[0]
+        return BlendedPolylinePath(
+            waypoints=tuple(waypoints),
+            blend_radius_m=blend_radius_m,
+            total_length_m=0.0,
+            duration_s=0.0,
+            dt_s=dt_s,
+            xs=(x0,),
+            ys=(y0,),
+            vxs=(0.0,),
+            vys=(0.0,),
+            yaws=(target_yaw,),
+            wzs=(0.0,),
+            via_point_min_speed_mps=0.0,
+            peak_accel_mps2=0.0,
+            peak_jerk_mps3=0.0,
+        )
+
+    def _sample_geom(s_val: float) -> tuple[float, float, float, float, float]:
+        sc = min(total_len, max(0.0, s_val))
+        for p in prims:
+            if sc <= p.s_start + p.length + 1e-9:
+                x, y, ux, uy = p.sample(sc - p.s_start)
+                return (x, y, ux, uy, p.curvature)
+        p = prims[-1]
+        x, y, ux, uy = p.sample(p.length)
+        return (x, y, ux, uy, p.curvature)
+
+    # 1. Arc-length speed envelope with curvature lateral-acceleration cap
+    a_corner = a_lat_max if a_lat_max is not None else a_max
+    ds = 0.005
+    n_grid = max(4, int(math.ceil(total_len / ds)) + 1)
+    ds_eff = total_len / (n_grid - 1)
+    v_cap = [v_max] * n_grid
+    v_cap[0] = 0.0
+    v_cap[-1] = 0.0
+    for k in range(1, n_grid - 1):
+        _, _, _, _, kappa = _sample_geom(k * ds_eff)
+        if kappa > 1e-6:
+            v_cap[k] = min(v_cap[k], math.sqrt(a_corner / kappa))
+
+    # Expand corner speed caps slightly by half the FIR smoothing distance so smoothed speed
+    # stays strictly <= sqrt(a_corner / kappa) throughout every circular fillet arc.
+    j_lim = max(0.5, j_max)
+    t_fir = max(dt_s, a_max / j_lim)
+    v_lim = list(v_cap)
+    for k in range(1, n_grid - 1):
+        if v_cap[k] < v_max - 1e-6:
+            pad_m = 0.5 * v_cap[k] * t_fir
+            pad_k = int(math.ceil(pad_m / ds_eff))
+            lo = max(1, k - pad_k)
+            hi = min(n_grid - 2, k + pad_k)
+            vc = v_cap[k]
+            for j_idx in range(lo, hi + 1):
+                if vc < v_lim[j_idx]:
+                    v_lim[j_idx] = vc
+
+    # Forward-backward feasibility pass (exact time-optimal for a_plan)
+    a_plan = 0.92 * a_max
+    for k in range(1, n_grid):
+        v_lim[k] = min(v_lim[k], math.sqrt(v_lim[k - 1] * v_lim[k - 1] + 2.0 * a_plan * ds_eff))
+    for k in range(n_grid - 2, -1, -1):
+        v_lim[k] = min(v_lim[k], math.sqrt(v_lim[k + 1] * v_lim[k + 1] + 2.0 * a_plan * ds_eff))
+
+    # 2. Exact analytical time mapping of v_lim[k] over s_k = k * ds_eff:
+    # dt_k = 2 * ds_eff / (v_lim[k] + v_lim[k+1]) is exact for piecewise-constant acceleration!
+    t_grid: list[float] = [0.0]
+    for k in range(n_grid - 1):
+        v_sum = max(1e-4, v_lim[k] + v_lim[k + 1])
+        t_grid.append(t_grid[-1] + (2.0 * ds_eff) / v_sum)
+    t_raw_total = t_grid[-1]
+    n_raw = max(2, int(math.ceil(t_raw_total / dt_s)) + 1)
+    v_raw: list[float] = []
+    g_idx = 0
+    for i in range(n_raw):
+        tq = min(t_raw_total, i * dt_s)
+        while g_idx < n_grid - 2 and t_grid[g_idx + 1] < tq:
+            g_idx += 1
+        span = max(1e-9, t_grid[g_idx + 1] - t_grid[g_idx])
+        frac_t = min(1.0, max(0.0, (tq - t_grid[g_idx]) / span))
+        v_raw.append(v_lim[g_idx] + (v_lim[g_idx + 1] - v_lim[g_idx]) * frac_t)
+    v_raw[0] = 0.0
+    v_raw[-1] = 0.0
+
+    # 3. Exact FIR boxcar convolution of width m = ceil(t_fir / dt_s) -> C2 jerk-limited profile
+    # Convolution preserves integral(v dt) == total_len and guarantees |a| <= a_max, |j| <= j_max.
+    m = max(1, int(math.ceil(t_fir / dt_s)))
+    padded = [0.0] * (m - 1) + v_raw + [0.0] * (m - 1)
+    v_hist: list[float] = []
+    win_sum = 0.0
+    for i, val in enumerate(padded):
+        win_sum += val
+        if i >= m:
+            win_sum -= padded[i - m]
+        if i >= m - 1:
+            v_hist.append(win_sum / m)
+    v_hist[0] = 0.0
+    v_hist[-1] = 0.0
+
+    # Integrate smoothed v_hist to exact arc-length s_hist (renormalizing tiny float drift)
+    s_hist: list[float] = [0.0]
+    for i in range(1, len(v_hist)):
+        s_hist.append(s_hist[-1] + 0.5 * (v_hist[i - 1] + v_hist[i]) * dt_s)
+    if s_hist[-1] > 1e-9:
+        scale = total_len / s_hist[-1]
+        s_hist = [min(total_len, sv * scale) for sv in s_hist]
+        v_hist = [vv * scale for vv in v_hist]
+    s_hist[-1] = total_len
+    v_hist[-1] = 0.0
+    a_hist: list[float] = [0.0] + [
+        (v_hist[i] - v_hist[i - 1]) / dt_s for i in range(1, len(v_hist))
+    ]
+
+    # Check simultaneous yaw rotation duration & min_dur
+    dyaw = target_yaw - yaw0
+    dur_rot = (
+        scurve_move_duration(abs(dyaw), w_max, alpha_max, j_yaw_max if j_yaw_max > 0.0 else alpha_max * 5.0)
+        if (abs(dyaw) > 1e-6 and w_max > 0.0 and alpha_max > 0.0)
+        else 0.0
+    )
+    trans_dur = (len(s_hist) - 1) * dt_s
+    total_dur = max(trans_dur, dur_rot, min_dur)
+    while (len(s_hist) - 1) * dt_s < total_dur - 1e-9:
+        s_hist.append(total_len)
+        v_hist.append(0.0)
+        a_hist.append(0.0)
+    total_dur = (len(s_hist) - 1) * dt_s
+
+    xs: list[float] = []
+    ys: list[float] = []
+    vxs: list[float] = []
+    vys: list[float] = []
+    yaws: list[float] = []
+    wzs: list[float] = []
+    peak_acc = 0.0
+    peak_jerk = 0.0
+    j_yaw_eff = j_yaw_max if j_yaw_max > 0.0 else max(1.0, alpha_max * 5.0)
+
+    for idx, (sk, vk, ak) in enumerate(zip(s_hist, v_hist, a_hist)):
+        t_k = idx * dt_s
+        x, y, ux, uy, kappa = _sample_geom(sk)
+        xs.append(x)
+        ys.append(y)
+        vxs.append(vk * ux)
+        vys.append(vk * uy)
+        a_cent = vk * vk * kappa
+        peak_acc = max(peak_acc, math.hypot(ak, a_cent))
+        if idx > 0:
+            peak_jerk = max(peak_jerk, abs(ak - a_hist[idx - 1]) / dt_s)
+        if abs(dyaw) > 1e-6 and w_max > 0.0 and alpha_max > 0.0:
+            yp, wz = sample_scurve_move(t_k, yaw0, target_yaw, w_max, alpha_max, j_yaw_eff)
+        else:
+            yp, wz = target_yaw, 0.0
+        yaws.append(yp)
+        wzs.append(wz)
+
+    # Measure minimum speed when passing closest to interior via-points
+    via_min_v = v_max
+    if len(waypoints) > 2:
+        for vp in waypoints[1:-1]:
+            best_i = min(range(len(xs)), key=lambda i: math.hypot(xs[i] - vp[0], ys[i] - vp[1]))
+            via_min_v = min(via_min_v, math.hypot(vxs[best_i], vys[best_i]))
+    else:
+        via_min_v = max(v_hist) if v_hist else 0.0
+
+    return BlendedPolylinePath(
+        waypoints=tuple(waypoints),
+        blend_radius_m=blend_radius_m,
+        total_length_m=total_len,
+        duration_s=total_dur,
+        dt_s=dt_s,
+        xs=tuple(xs),
+        ys=tuple(ys),
+        vxs=tuple(vxs),
+        vys=tuple(vys),
+        yaws=tuple(yaws),
+        wzs=tuple(wzs),
+        via_point_min_speed_mps=via_min_v,
+        peak_accel_mps2=peak_acc,
+        peak_jerk_mps3=peak_jerk,
+    )
+
+
+# =============================================================================
 # Full-Field Match Parameters & Deterministic Trajectory Planner
 # =============================================================================
 def _default_match_dice_params() -> DiceRotatorParams:
-    """Proven fast competition-grade dice rotator timings (verified 4->6, tilt 0.00 deg in CI)."""
+    """Fast dice rotator timings strictly within joint velocity limits (lift<=0.40 m/s, wrist<=4.0 rad/s)."""
     return DiceRotatorParams(
-        approach_max_speed_mps=0.80,
-        approach_accel_mps2=2.20,
+        approach_max_speed_mps=0.72,
+        approach_accel_mps2=1.80,
         settle_sec=0.04,
-        open_clamp_sec=0.10,
+        open_clamp_sec=0.11,
         approach_settle_sec=0.05,
-        lower_to_grasp_sec=0.20,
-        grasp_close_sec=0.16,
-        grasp_settle_sec=0.06,
-        lift_to_rotate_sec=0.20,
+        lower_to_grasp_sec=0.29,
+        grasp_close_sec=0.19,
+        grasp_settle_sec=0.07,
+        lift_to_rotate_sec=0.23,
         lift_hold_sec=0.05,
-        wrist_rotate_speed_rps=3.50,
-        wrist_rotate_min_sec=0.18,
-        rotate_settle_sec=0.06,
-        lower_to_place_sec=0.22,
+        wrist_rotate_speed_rps=3.10,
+        wrist_rotate_min_sec=0.20,
+        rotate_settle_sec=0.08,
+        lower_to_place_sec=0.26,
         place_settle_sec=0.06,
-        release_open_sec=0.10,
+        release_open_sec=0.11,
         release_settle_sec=0.05,
-        retreat_lift_sec=0.16,
-        final_observe_sec=0.12,
+        retreat_lift_sec=0.21,
+        final_observe_sec=0.20,
     )
 
 
 def _default_match_sakura_params() -> SakuraHandParams:
-    """Realistic fast & robust sakura hand timings (soft landing + clean fork pull)."""
+    """Fast & robust sakura hand timings strictly within 0.50 m/s lift/slide velocity limits."""
     return SakuraHandParams(
-        pickup_lower_sec=0.20,
-        pickup_slide_engage_sec=0.20,
+        pickup_lower_sec=0.28,
+        pickup_slide_engage_sec=0.19,
         pickup_engage_settle_sec=0.05,
-        pickup_lift_sec=0.20,
-        pickup_slide_retract_sec=0.14,
-        pickup_hold_sec=0.03,
-        drop_slide_deploy_sec=0.16,
-        drop_lower_sec=0.20,
+        pickup_lift_sec=0.29,
+        pickup_slide_retract_sec=0.19,
+        pickup_hold_sec=0.04,
+        drop_slide_deploy_sec=0.29,
+        drop_lower_sec=0.28,
         drop_pre_release_settle_sec=0.05,
-        drop_fork_retract_sec=0.15,
-        drop_post_release_settle_sec=0.08,
-        drop_lift_after_sec=0.12,
-        drop_slide_retract_sec=0.10,
+        drop_fork_retract_sec=0.14,
+        drop_post_release_settle_sec=0.09,
+        drop_lift_after_sec=0.27,
+        drop_slide_retract_sec=0.28,
     )
 
 
 def _default_match_herbicide_params() -> HerbicideThrowParams:
-    """Upward parabolic herbicide throw parameters for on-route shooting across Common Zone.
+    """Upward parabolic herbicide throw parameters for diagonal on-route shooting across Common Zone.
 
     With PR #32 lower support rib at windup=+198 deg (within 200 deg URDF limit), releasing at
-    +160 deg gives U-groove exit direction +38 deg upward (arm tangent +70 deg), producing a
-    positive upward parabolic launch (+35 deg verified in CI) that clears both red_weed_03
-    and Common Zone wood frames (z=0.279 m > 0.089 m) from X=2.380 m to blue_weed_03 (X=3.819 m).
+    +160 deg gives U-groove exit direction +38 deg upward, producing a positive upward parabolic
+    launch (~+35..+39 deg) from (2.435, 6.412) aimed diagonally at blue_weed_03 (3.819, 6.000),
+    clearing red_weed_03 horizontally by 190 mm and Common Zone wood frames vertically.
     """
     return HerbicideThrowParams(
         windup_angle_deg=198.0,
         release_angle_deg=160.0,
-        approach_speed_mps=0.22,
+        approach_speed_mps=0.25,
         approach_settle_sec=0.04,
         clamp_close_sec=0.14,
-        windup_omega_radps=4.80,
+        windup_omega_radps=5.20,
         windup_hold_sec=0.05,
         preopen_hold_sec=0.12,
         throw_omega_radps=15.0,
-        post_release_observe_sec=0.55,
+        post_release_observe_sec=0.45,
     )
 
 
@@ -510,34 +986,45 @@ class FullMatchParams:
     herbicide_params: HerbicideThrowParams = field(default_factory=_default_match_herbicide_params)
     omni_params: OmniControllerParams = OmniControllerParams()
 
-    # Competition-grade 4-wheel omni navigation speed profiles:
-    # - Unloaded: aggressive competition speed (no held bottles -> zero slip risk)
-    # - Loaded longitudinal (world Y, trapped between U-fork walls): fast (2.20 m/s, 3.00 m/s^2)
-    # - Loaded lateral (world X, open U-fork mouth): proven-safe <= 1.15 m/s^2 (0.12 G)
-    # - Loaded turn (centrifugal): <= 1.35 rad/s (0.055 G at R=0.297 m)
-    nav_unloaded_speed_mps: float = 3.40
-    nav_unloaded_accel_mps2: float = 6.00
-    nav_loaded_speed_mps: float = 2.20
-    nav_loaded_accel_mps2: float = 3.00
-    nav_loaded_lat_speed_mps: float = 1.25
-    nav_loaded_lat_accel_mps2: float = 1.20
-    nav_step_speed_mps: float = 1.25
-    nav_step_accel_mps2: float = 1.50
-    turn_unloaded_speed_rps: float = 6.00
-    turn_unloaded_accel_rps2: float = 10.00
-    turn_loaded_speed_rps: float = 1.38
-    turn_loaded_accel_rps2: float = 2.20
+    # Phase-specific 4-wheel omni navigation speed, accel, jerk, and corner-blending profiles:
+    # - Unloaded: fast continuous corner-blended traversal (high speed/accel/jerk)
+    # - Loaded 6-bottle sakura transport: continuous corner-blended slalom with smooth jerk limit
+    #   and bounded lateral/centrifugal acceleration (<= 0.98 m/s^2, <= 0.10 G) to eliminate pendulum slip
+    nav_unloaded_speed_mps: float = 3.80
+    nav_unloaded_accel_mps2: float = 7.00
+    nav_unloaded_jerk_mps3: float = 35.0
+    nav_unloaded_blend_radius_m: float = 0.25
+    nav_loaded_speed_mps: float = 2.25
+    nav_loaded_accel_mps2: float = 1.55
+    nav_loaded_jerk_mps3: float = 6.80
+    nav_loaded_blend_radius_m: float = 0.26
+    nav_loaded_slalom_speed_mps: float = 1.90
+    nav_loaded_slalom_accel_mps2: float = 1.22
+    nav_loaded_slalom_lat_accel_mps2: float = 0.98
+    nav_loaded_slalom_jerk_mps3: float = 5.20
+    nav_step_speed_mps: float = 1.20
+    nav_step_accel_mps2: float = 1.18
+    nav_step_jerk_mps3: float = 5.40
+    turn_unloaded_speed_rps: float = 6.20
+    turn_unloaded_accel_rps2: float = 10.50
+    turn_unloaded_jerk_rps3: float = 38.0
+    turn_loaded_speed_rps: float = 1.32
+    turn_loaded_accel_rps2: float = 2.15
+    turn_loaded_jerk_rps3: float = 8.80
 
     # Key field coordinates (meters)
     common_corridor_x_m: float = 2.740
     common_drop_robot_x_m: float = 3.065
     sakura_pickup_robot_x_m: float = SAKURA_RACK_X_M + SAKURA_BASE_BOTTLE_Y_M + 0.080  # 0.827 m
-    herbicide_shoot_x_m: float = 2.380  # On-route east corridor (0.932 m west of rail, 1.439 m to blue_weed_03)
+    # Diagonal on-route shooting pose along Red Herbicide Zone exit corridor (Y=6.412 m):
+    # clears red_weed_03 (3.181, 6.000) horizontally by 190 mm while hitting blue_weed_03 (3.819, 6.000).
+    herbicide_shoot_x_m: float = 2.435
+    herbicide_shoot_y_m: float = HERBICIDE_PICKUP_XY_M[1]
 
     # Herbicide deploy / restow / settle durations (seconds)
     herbicide_deploy_sec: float = 0.40
     herbicide_deploy_settle_sec: float = 0.03
-    herbicide_shoot_settle_sec: float = 0.20
+    herbicide_shoot_settle_sec: float = 0.22
     herbicide_restow_sec: float = 0.14
 
     # Settle / declaration durations (seconds)
@@ -573,10 +1060,15 @@ class FullMatchParams:
 
     @property
     def herbicide_shoot_robot_xy_m(self) -> tuple[float, float]:
-        """On-route shooting pose facing east (yaw=0) at X=2.400 m (0.912 m from rail, 1.419 m to blue_weed_03)."""
-        return (
-            self.herbicide_shoot_x_m,
-            TARGET_OPPONENT_WEED_XY_M[1],
+        """On-route diagonal shooting pose at (2.435, 6.412) avoiding red_weed_03 line of fire."""
+        return (self.herbicide_shoot_x_m, self.herbicide_shoot_y_m)
+
+    @property
+    def herbicide_shoot_yaw_rad(self) -> float:
+        """Diagonal aim yaw pointing from shoot position to opponent `blue_weed_03`."""
+        return math.atan2(
+            TARGET_OPPONENT_WEED_XY_M[1] - self.herbicide_shoot_y_m,
+            TARGET_OPPONENT_WEED_XY_M[0] - self.herbicide_shoot_x_m,
         )
 
 
@@ -628,6 +1120,7 @@ class TimelineSegment:
     kind: Literal[
         "hold",
         "move",
+        "polyline",
         "turn",
         "dice_sequence",
         "dice_restow",
@@ -649,8 +1142,11 @@ class TimelineSegment:
     yaw1: float
     v_max: float = 0.0
     a_max: float = 0.0
+    j_max: float = 0.0
     w_max: float = 0.0
     alpha_max: float = 0.0
+    j_yaw_max: float = 0.0
+    polyline: BlendedPolylinePath | None = None
     side: HandSide | None = None
     fork_index: int = -1
     left_forks_before: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -782,9 +1278,11 @@ def build_full_match_plan(
         a_max: float,
         settle: float = 0.0,
         *,
+        j_max: float = 0.0,
         tyaw: float | None = None,
         w_max: float = 0.0,
         alpha_max: float = 0.0,
+        j_yaw_max: float = 0.0,
         herb_mode: HerbicideHoldMode = "stowed",
         herb_mode_start: HerbicideHoldMode | None = None,
         dice_restow_from: tuple[float, float] | None = None,
@@ -792,10 +1290,10 @@ def build_full_match_plan(
     ) -> None:
         nonlocal t, cur_x, cur_y, cur_yaw
         dist = math.hypot(tx - cur_x, ty - cur_y)
-        dur_trans = trapezoid_move_duration(dist, v_max, a_max)
+        dur_trans = scurve_move_duration(dist, v_max, a_max, j_max)
         dyaw = 0.0 if tyaw is None else _wrap_angle(tyaw - cur_yaw)
         dur_rot = (
-            trapezoid_move_duration(abs(dyaw), w_max, alpha_max)
+            scurve_move_duration(abs(dyaw), w_max, alpha_max, j_yaw_max)
             if (abs(dyaw) > 1e-6 and w_max > 0.0 and alpha_max > 0.0)
             else 0.0
         )
@@ -815,8 +1313,10 @@ def build_full_match_plan(
                     yaw1=cur_yaw + dyaw,
                     v_max=v_max,
                     a_max=a_max,
+                    j_max=j_max,
                     w_max=w_max,
                     alpha_max=alpha_max,
+                    j_yaw_max=j_yaw_max,
                     left_forks_before=left_forks,
                     right_forks_before=right_forks,
                     herbicide_mode=herb_mode,
@@ -833,6 +1333,79 @@ def build_full_match_plan(
         if settle > 1e-9:
             add_hold(phase, settle, herb_mode=herb_mode)
 
+    def add_polyline(
+        phase: str,
+        via_and_end_xy: Sequence[tuple[float, float]],
+        *,
+        blend_radius_m: float,
+        v_max: float,
+        a_max: float,
+        j_max: float,
+        a_lat_max: float | None = None,
+        settle: float = 0.0,
+        tyaw: float | None = None,
+        w_max: float = 0.0,
+        alpha_max: float = 0.0,
+        j_yaw_max: float = 0.0,
+        herb_mode: HerbicideHoldMode = "stowed",
+        herb_mode_start: HerbicideHoldMode | None = None,
+        dice_restow_from: tuple[float, float] | None = None,
+        min_dur: float = 0.0,
+    ) -> None:
+        nonlocal t, cur_x, cur_y, cur_yaw
+        waypoints = [(cur_x, cur_y), *via_and_end_xy]
+        poly = build_blended_polyline_path(
+            waypoints,
+            blend_radius_m=blend_radius_m,
+            v_max=v_max,
+            a_max=a_max,
+            j_max=j_max,
+            a_lat_max=a_lat_max,
+            yaw0=cur_yaw,
+            yaw1=tyaw,
+            w_max=w_max,
+            alpha_max=alpha_max,
+            j_yaw_max=j_yaw_max,
+            min_dur=min_dur,
+        )
+        if poly.duration_s > 1e-9:
+            tx, ty = waypoints[-1]
+            dyaw = 0.0 if tyaw is None else _wrap_angle(tyaw - cur_yaw)
+            segments.append(
+                TimelineSegment(
+                    phase=phase,
+                    kind="polyline",
+                    t_start=t,
+                    t_end=t + poly.duration_s,
+                    x0=cur_x,
+                    y0=cur_y,
+                    yaw0=cur_yaw,
+                    x1=tx,
+                    y1=ty,
+                    yaw1=cur_yaw + dyaw,
+                    v_max=v_max,
+                    a_max=a_max,
+                    j_max=j_max,
+                    w_max=w_max,
+                    alpha_max=alpha_max,
+                    j_yaw_max=j_yaw_max,
+                    polyline=poly,
+                    left_forks_before=left_forks,
+                    right_forks_before=right_forks,
+                    herbicide_mode=herb_mode,
+                    herbicide_mode_start=herb_mode_start,
+                    dice_restow_parallel=dice_restow_from is not None,
+                    dice_roll_from=dice_restow_from[0] if dice_restow_from is not None else 0.0,
+                    dice_clamp_from=dice_restow_from[1] if dice_restow_from is not None else 0.0,
+                )
+            )
+            t += poly.duration_s
+            cur_x, cur_y = tx, ty
+            if tyaw is not None:
+                cur_yaw = _wrap_angle(tyaw)
+        if settle > 1e-9:
+            add_hold(phase, settle, herb_mode=herb_mode)
+
     def add_turn(
         phase: str,
         tyaw: float,
@@ -840,11 +1413,12 @@ def build_full_match_plan(
         alpha_max: float,
         settle: float = 0.03,
         *,
+        j_yaw_max: float = 0.0,
         herb_mode: HerbicideHoldMode = "stowed",
     ) -> None:
         nonlocal t, cur_yaw
         dyaw = _wrap_angle(tyaw - cur_yaw)
-        dur = trapezoid_move_duration(abs(dyaw), w_max, alpha_max)
+        dur = scurve_move_duration(abs(dyaw), w_max, alpha_max, j_yaw_max)
         if dur > 1e-9:
             segments.append(
                 TimelineSegment(
@@ -860,6 +1434,7 @@ def build_full_match_plan(
                     yaw1=cur_yaw + dyaw,
                     v_max=w_max,
                     a_max=alpha_max,
+                    j_max=j_yaw_max,
                     left_forks_before=left_forks,
                     right_forks_before=right_forks,
                     herbicide_mode=herb_mode,
@@ -870,13 +1445,33 @@ def build_full_match_plan(
         if settle > 1e-9:
             add_hold(phase, settle, herb_mode=herb_mode)
 
-    vu, au = params.nav_unloaded_speed_mps, params.nav_unloaded_accel_mps2
-    vl, al = params.nav_loaded_speed_mps, params.nav_loaded_accel_mps2
-    vl_lat, al_lat = params.nav_loaded_lat_speed_mps, params.nav_loaded_lat_accel_mps2
-    vs, as_ = params.nav_step_speed_mps, params.nav_step_accel_mps2
-    wu, alphau = params.turn_unloaded_speed_rps, params.turn_unloaded_accel_rps2
-    wl, alphal = params.turn_loaded_speed_rps, params.turn_loaded_accel_rps2
-    ws = params.waypoint_settle_sec
+    vu, au, ju = (
+        params.nav_unloaded_speed_mps,
+        params.nav_unloaded_accel_mps2,
+        params.nav_unloaded_jerk_mps3,
+    )
+    vl, al, jl = (
+        params.nav_loaded_speed_mps,
+        params.nav_loaded_accel_mps2,
+        params.nav_loaded_jerk_mps3,
+    )
+    vs, as_, js = (
+        params.nav_step_speed_mps,
+        params.nav_step_accel_mps2,
+        params.nav_step_jerk_mps3,
+    )
+    wu, alphau, jwu = (
+        params.turn_unloaded_speed_rps,
+        params.turn_unloaded_accel_rps2,
+        params.turn_unloaded_jerk_rps3,
+    )
+    wl, alphal, jwl = (
+        params.turn_loaded_speed_rps,
+        params.turn_loaded_accel_rps2,
+        params.turn_loaded_jerk_rps3,
+    )
+    ru = params.nav_unloaded_blend_radius_m
+    rl = params.nav_loaded_blend_radius_m
 
     # =========================================================================
     # Phase 0: Startup settle in Red Start Zone
@@ -886,17 +1481,20 @@ def build_full_match_plan(
     # =========================================================================
     # Task 1: Exit Start Zone -> Dice Rotation to Face "6" (+20 pt)
     # =========================================================================
-    add_move("exit_start_to_dice", 1.850, 0.388, vu, au)
+    # Exit Area 1 straight east (yaw=0) past red_area1_divider (X=1.638), then sweep north
+    # to Y=0.620 while rotating 180 deg into dice standoff (guarantees zero wall_south contact)
+    add_move("exit_start_to_dice", 1.850, 0.388, vu, au, j_max=ju)
     add_move(
         "exit_start_to_dice",
         2.150,
         0.600,
         vu,
         au,
-        settle=ws,
+        j_max=ju,
         tyaw=dice_plan.robot_yaw_rad,
         w_max=wu,
         alpha_max=alphau,
+        j_yaw_max=jwu,
     )
     add_move(
         "exit_start_to_dice",
@@ -905,6 +1503,7 @@ def build_full_match_plan(
         vu,
         au,
         settle=0.04,
+        j_max=ju,
     )
 
     dice_ts = compute_dice_phase_timestamps(dice_plan, dp)
@@ -932,35 +1531,33 @@ def build_full_match_plan(
     end_dice_cmd = compute_dice_command_profile(dice_dur + 0.1, dice_plan, dp, max_phase=3)
 
     # =========================================================================
-    # Task 2: Herbicide Pickup -> On-Route Upward Parabolic Throw (blue_weed_03)
+    # Task 2: Herbicide Pickup -> Diagonal On-Route Upward Parabolic Throw
     # =========================================================================
     hx_app, hy_app = params.herbicide_approach_robot_xy_m
     hx_pick, hy_pick = params.herbicide_pickup_robot_xy_m
     sx_shoot, sy_shoot = params.herbicide_shoot_robot_xy_m
+    shoot_yaw = params.herbicide_shoot_yaw_rad
 
-    # Drive straight north along the wide east corridor (X=2.35) while restowing dice wrist
-    # in parallel and rotating to yaw=pi (facing west for Red Herbicide Zone).
-    add_move(
+    # Continuous corner-blended east-corridor sprint north while restowing dice wrist in parallel
+    add_polyline(
         "navigate_to_herbicide_zone",
-        2.350,
-        0.382,
-        vu,
-        au,
-        dice_restow_from=(end_dice_cmd.wrist_roll_rad, end_dice_cmd.clamp_m),
-        min_dur=params.dice_restow_sec,
-    )
-    add_move(
-        "navigate_to_herbicide_zone",
-        2.350,
-        hy_app,
-        vu,
-        au,
-        settle=ws,
+        [
+            (2.350, 0.382),
+            (2.350, hy_app),
+        ],
+        blend_radius_m=ru,
+        v_max=vu,
+        a_max=au,
+        j_max=ju,
+        a_lat_max=au * 0.85,
         tyaw=math.pi,
         w_max=wu,
         alpha_max=alphau,
+        j_yaw_max=jwu,
+        dice_restow_from=(end_dice_cmd.wrist_roll_rad, end_dice_cmd.clamp_m),
+        min_dur=params.dice_restow_sec,
     )
-    # Drive straight west to herbicide approach point while deploying swing arm (stowed -> pickup_open) in parallel!
+    # Drive straight west to herbicide approach point while deploying swing arm in parallel
     add_move(
         "pickup_herbicide",
         hx_app,
@@ -968,6 +1565,7 @@ def build_full_match_plan(
         vu,
         au,
         settle=params.herbicide_deploy_settle_sec,
+        j_max=ju,
         herb_mode="pickup_open",
         herb_mode_start="stowed",
         min_dur=params.herbicide_deploy_sec,
@@ -981,6 +1579,7 @@ def build_full_match_plan(
         hp.approach_speed_mps,
         0.80,
         settle=0.0,
+        j_max=4.0,
         herb_mode="pickup_open",
     )
 
@@ -1006,27 +1605,20 @@ def build_full_match_plan(
     )
     t += herb_pick_dur
 
-    # Exit Herbicide Zone eastbound along the natural route to Sakura Zone:
-    # 1) Smooth gentle carry & rotation to yaw=0 so bottle stays centered in 5 N*m clamp jaws
-    # 2) Straight final alignment along +X (yaw=0 fixed) to X=2.380, Y=6.000 to eliminate lateral drift
-    add_move(
-        "navigate_to_throw_point",
-        2.050,
-        sy_shoot,
-        1.60,
-        1.80,
-        tyaw=0.0,
-        w_max=1.80,
-        alpha_max=3.00,
-        herb_mode="windup_carry",
-    )
+    # Exit Herbicide Zone straight east along Y=6.412 m (zero detour!) to diagonal shoot pose
+    # (2.435, 6.412, yaw=-16.58 deg), clearing red_weed_03 horizontally by 190 mm.
     add_move(
         "navigate_to_throw_point",
         sx_shoot,
         sy_shoot,
-        vs,
-        as_,
+        1.85,
+        2.30,
         settle=params.herbicide_shoot_settle_sec,
+        j_max=8.0,
+        tyaw=shoot_yaw,
+        w_max=2.60,
+        alpha_max=4.40,
+        j_yaw_max=16.0,
         herb_mode="windup_carry",
     )
 
@@ -1074,29 +1666,27 @@ def build_full_match_plan(
     # =========================================================================
     # Task 3: Dual-Hand 6-Bottle Sakura Pickup -> Common Zone 1..5, 12 Placement
     # =========================================================================
-    # Continue directly south from on-route shooting point (2.380, 6.000) to slalom south entry,
-    # then traverse the 3 slalom baffles via diagonal straight segments (>290 mm clearance).
-    add_move(
+    # Unloaded high-speed continuous corner-blended slalom (NO stop-and-go at via-points!)
+    add_polyline(
         "navigate_to_sakura_zone",
-        2.050,
-        1.350,
-        vu,
-        au,
+        [
+            (2.050, 1.350),
+            (1.100, 1.350),
+            (1.070, 2.630),
+            (0.570, 3.667),
+            (1.070, 4.705),
+            (params.sakura_pickup_robot_x_m, SAKURA_LEFT_GROUP_CENTER_Y_M),
+        ],
+        blend_radius_m=0.34,
+        v_max=vu,
+        a_max=au,
+        j_max=ju,
+        a_lat_max=au * 0.90,
+        settle=0.04,
         tyaw=0.5 * math.pi,
         w_max=wu,
         alpha_max=alphau,
-    )
-    add_move("navigate_to_sakura_zone", 1.070, 1.350, vu, au)
-    add_move("navigate_to_sakura_zone", 1.070, 2.630, vu, au)
-    add_move("navigate_to_sakura_zone", 0.570, 3.667, vu, au)
-    add_move("navigate_to_sakura_zone", 1.070, 4.705, vu, au)
-    add_move(
-        "navigate_to_sakura_zone",
-        params.sakura_pickup_robot_x_m,
-        SAKURA_LEFT_GROUP_CENTER_Y_M,
-        vu,
-        au,
-        settle=0.04,
+        j_yaw_max=jwu,
     )
 
     pickup_dur = _sakura_pickup_duration(sp)
@@ -1121,32 +1711,24 @@ def build_full_match_plan(
     )
     t += pickup_dur
 
-    # Back clear of right sakura rack (X=0.960 gives 62 mm diagonal clearance), then rotate 180 deg at safe centrifugal speed
-    add_move(
+    # Smooth continuous corner-blended U-shift from left rack to right rack with safe 180 deg turn
+    add_polyline(
         "pickup_sakura_right",
-        0.960,
-        SAKURA_LEFT_GROUP_CENTER_Y_M,
-        vs,
-        as_,
-    )
-    add_move(
-        "pickup_sakura_right",
-        0.960,
-        SAKURA_RIGHT_GROUP_CENTER_Y_M,
-        vs,
-        as_,
-        settle=0.03,
+        [
+            (0.960, SAKURA_LEFT_GROUP_CENTER_Y_M),
+            (0.960, SAKURA_RIGHT_GROUP_CENTER_Y_M),
+            (params.sakura_pickup_robot_x_m, SAKURA_RIGHT_GROUP_CENTER_Y_M),
+        ],
+        blend_radius_m=0.06,
+        v_max=vs,
+        a_max=as_,
+        j_max=js,
+        a_lat_max=0.80,
+        settle=0.04,
         tyaw=-0.5 * math.pi,
         w_max=wl,
         alpha_max=alphal,
-    )
-    add_move(
-        "pickup_sakura_right",
-        params.sakura_pickup_robot_x_m,
-        SAKURA_RIGHT_GROUP_CENTER_Y_M,
-        vs,
-        as_,
-        settle=0.04,
+        j_yaw_max=jwl,
     )
     segments.append(
         TimelineSegment(
@@ -1169,51 +1751,88 @@ def build_full_match_plan(
     )
     t += pickup_dur
 
-    # Transport 6 sakura bottles through slalom via diagonal straight segments to corridor (X=2.740):
-    # Diagonal slalom segments have ~43% lateral component (1.85 * 0.43 = 0.80 m/s^2 = 0.08 G),
-    # pure world-Y segment trapped between U-fork walls (vl, al), pure-lateral eastbound capped <= 1.20 m/s^2.
-    add_move("transport_to_common_zones", 1.070, 4.705, 1.80, 1.85)
-    add_move("transport_to_common_zones", 0.570, 3.667, 1.80, 1.85)
-    add_move("transport_to_common_zones", 1.070, 2.630, 1.80, 1.85)
-    add_move("transport_to_common_zones", 1.070, 1.320, vl, al)
-    add_move("transport_to_common_zones", params.common_corridor_x_m, 1.320, vl_lat, al_lat, settle=0.03)
+    # Continuous corner-blended, jerk-limited 6-bottle slalom transport straight to Zone 1 drop pose:
+    # Passes smoothly through all slalom via-points + gentle south exit arc without stopping,
+    # strictly limiting lateral acceleration (<= 0.92 m/s^2) and jerk to prevent pendulum slip.
+    add_polyline(
+        "transport_to_common_zones",
+        [
+            (1.070, 4.705),
+            (0.570, 3.667),
+            (1.070, 2.630),
+            (1.120, 1.500),
+            (1.650, drop_slots[0].robot_y_m),
+            (params.common_drop_robot_x_m, drop_slots[0].robot_y_m),
+        ],
+        blend_radius_m=rl,
+        v_max=params.nav_loaded_slalom_speed_mps,
+        a_max=params.nav_loaded_slalom_accel_mps2,
+        j_max=params.nav_loaded_slalom_jerk_mps3,
+        a_lat_max=params.nav_loaded_slalom_lat_accel_mps2,
+        settle=0.04,
+    )
 
-    # Place 6 sakura bottles into Common Zones 1, 2, 3, 4, 5, 12
+    # Place 6 sakura bottles into Common Zones 1, 2, 3, 4, 5, 12 using continuous corner-blended
+    # corridor transitions (no stop-and-go at corridor corners!).
     drop_dur = _sakura_drop_duration(sp)
     drop_slide = params.common_drop_slide_m
     for idx, slot in enumerate(drop_slots):
         phase_name = f"place_common_zone_{slot.zone_index}"
         need_turn = abs(_wrap_angle(slot.robot_yaw_rad - cur_yaw)) > 0.05
-        # Direct shift at drop X=3.065 is obstacle-free between Zone 1 (Y=1.29) and Zone 2 (Y=1.65)
+        already_at_slot = (
+            abs(cur_x - params.common_drop_robot_x_m) < 0.01
+            and abs(cur_y - slot.robot_y_m) < 0.01
+            and not need_turn
+        )
+        # Direct pure-Y shift at drop X=3.065 is obstacle-free between Zone 1 and Zone 2
         direct_at_drop_x = (
             abs(cur_x - params.common_drop_robot_x_m) < 0.01
             and not need_turn
             and slot.zone_index == 2
         )
-        if not direct_at_drop_x:
-            if abs(cur_x - params.common_corridor_x_m) > 0.01:
-                add_move(phase_name, params.common_corridor_x_m, cur_y, vs, as_)
+        if already_at_slot:
+            pass
+        elif direct_at_drop_x:
             add_move(
                 phase_name,
-                params.common_corridor_x_m,
+                params.common_drop_robot_x_m,
                 slot.robot_y_m,
                 vl,
                 al,
+                settle=0.04,
+                j_max=jl,
+            )
+        else:
+            # Continuous U-bypass along corridor X=2.740 clearing red_weed_01..03 and weed dividers
+            dy_slot = abs(slot.robot_y_m - cur_y)
+            if dy_slot > 1.50:
+                via_pts = [
+                    (params.common_corridor_x_m, cur_y + 0.30),
+                    (params.common_corridor_x_m, slot.robot_y_m - 0.30),
+                    (params.common_drop_robot_x_m, slot.robot_y_m),
+                ]
+                b_rad = 0.20
+            else:
+                via_pts = [
+                    (params.common_corridor_x_m, cur_y),
+                    (params.common_corridor_x_m, slot.robot_y_m),
+                    (params.common_drop_robot_x_m, slot.robot_y_m),
+                ]
+                b_rad = 0.12
+            add_polyline(
+                phase_name,
+                via_pts,
+                blend_radius_m=b_rad,
+                v_max=vl,
+                a_max=al if dy_slot > 1.50 else as_,
+                j_max=jl if dy_slot > 1.50 else js,
+                a_lat_max=0.98,
                 settle=0.02,
                 tyaw=slot.robot_yaw_rad if need_turn else None,
                 w_max=wl,
                 alpha_max=alphal,
+                j_yaw_max=jwl,
             )
-        # Step into drop X=3.065 (or pure-Y shift if direct_at_drop_x)
-        step_v, step_a = (vl, al) if direct_at_drop_x else (vs, as_)
-        add_move(
-            phase_name,
-            params.common_drop_robot_x_m,
-            slot.robot_y_m,
-            step_v,
-            step_a,
-            settle=0.04,
-        )
 
         segments.append(
             TimelineSegment(
@@ -1245,12 +1864,6 @@ def build_full_match_plan(
             rf = list(right_forks)
             rf[slot.fork_index] = f_ret
             right_forks = (rf[0], rf[1], rf[2])
-
-        # Step back into open corridor after slots 2..5 (Zone 1 shifts directly to Zone 2; Zone 12 declares immediately)
-        next_is_direct = (idx + 1 < len(drop_slots) and drop_slots[idx + 1].zone_index == 2)
-        is_last_slot = idx == len(drop_slots) - 1
-        if not next_is_direct and not is_last_slot:
-            add_move(phase_name, params.common_corridor_x_m, slot.robot_y_m, vs, as_, settle=0.02)
 
     # =========================================================================
     # Task 4: Mankai Declaration via ROS 2 Topic & Final Scoring
@@ -1482,14 +2095,16 @@ def sample_full_match_setpoint(
         if dist <= 1e-9:
             rx, ry, vx, vy = seg.x1, seg.y1, 0.0, 0.0
         else:
-            s, v = sample_trapezoid_move(local_t, 0.0, dist, seg.v_max, seg.a_max)
+            s, v = sample_scurve_move(local_t, 0.0, dist, seg.v_max, seg.a_max, seg.j_max)
             ux, uy = dx / dist, dy / dist
             rx = seg.x0 + s * ux
             ry = seg.y0 + s * uy
             vx = v * ux
             vy = v * uy
         if abs(seg.yaw1 - seg.yaw0) > 1e-6 and seg.w_max > 0.0 and seg.alpha_max > 0.0:
-            yaw_pos, wz = sample_trapezoid_move(local_t, seg.yaw0, seg.yaw1, seg.w_max, seg.alpha_max)
+            yaw_pos, wz = sample_scurve_move(
+                local_t, seg.yaw0, seg.yaw1, seg.w_max, seg.alpha_max, seg.j_yaw_max
+            )
         else:
             yaw_pos, wz = seg.yaw0, 0.0
         if seg.herbicide_mode_start is not None:
@@ -1519,8 +2134,39 @@ def sample_full_match_setpoint(
             herbicide=herb_cmd,
         )
 
+    if seg.kind == "polyline" and seg.polyline is not None:
+        seg_dur = max(1e-4, seg.t_end - seg.t_start)
+        frac = min(1.0, max(0.0, local_t / seg_dur))
+        rx, ry, vx, vy, yaw_pos, wz = seg.polyline.sample(local_t)
+        if seg.herbicide_mode_start is not None:
+            h0 = _herbicide_hold_command(seg.herbicide_mode_start, hp)
+            h1 = _herbicide_hold_command(seg.herbicide_mode, hp)
+            herb_cmd = HerbicideArmCommand(
+                swing_rad=_lerp(h0.swing_rad, h1.swing_rad, frac),
+                clamp_rad=_lerp(h0.clamp_rad, h1.clamp_rad, min(1.0, frac * 2.0)),
+            )
+        if seg.dice_restow_parallel:
+            dice_cmd = DiceCommand(
+                dp.stowed_lift_m,
+                _lerp(seg.dice_roll_from, 0.0, frac),
+                _lerp(seg.dice_clamp_from, dp.clamp_nominal_m, frac),
+            )
+        return FullMatchSetpoint(
+            phase=seg.phase,
+            robot_ref_x_m=rx,
+            robot_ref_y_m=ry,
+            robot_ref_yaw_rad=_wrap_angle(yaw_pos),
+            robot_ref_vx_mps=vx,
+            robot_ref_vy_mps=vy,
+            robot_ref_wz_rps=wz,
+            dice=dice_cmd,
+            sakura_left=left_cmd,
+            sakura_right=right_cmd,
+            herbicide=herb_cmd,
+        )
+
     if seg.kind == "turn":
-        yaw_pos, wz = sample_trapezoid_move(local_t, seg.yaw0, seg.yaw1, seg.v_max, seg.a_max)
+        yaw_pos, wz = sample_scurve_move(local_t, seg.yaw0, seg.yaw1, seg.v_max, seg.a_max, seg.j_max)
         return FullMatchSetpoint(
             phase=seg.phase,
             robot_ref_x_m=seg.x0,
@@ -2821,6 +3467,49 @@ def evaluate_full_match_telemetry(
         )
     if ref_result.sakura_placed_count != 6:
         failures.append(f"Expected 6 sakura bottles placed, got {ref_result.sakura_placed_count}")
+    # Hard assert: all 6 sakura bottles upright & grounded in 6 DISTINCT target Common Zone slots (no duplicates)
+    placed_slot_list = [b.common_zone for b in sakura_summaries if b.upright_grounded and b.common_zone is not None]
+    if len(placed_slot_list) != 6 or len(set(placed_slot_list)) != 6:
+        failures.append(
+            f"Sakura bottles must occupy 6 unique Common Zone slots with zero duplicates/dropouts: "
+            f"slots={placed_slot_list}"
+        )
+    elif tuple(sorted(placed_slot_list)) != TARGET_COMMON_ZONE_SEQUENCE:
+        failures.append(
+            f"Sakura occupied slots {tuple(sorted(placed_slot_list))} != expected {TARGET_COMMON_ZONE_SEQUENCE}"
+        )
+    # Hard assert: all 3 own weed bottles remain upright & undisplaced (<= 50 mm) after throw and at match end
+    weed_rest_z = OBJECT_SPECS["weed_bottle"].rest_z
+    own_weed_max_disp_m = 0.050
+    check_frames: list[tuple[str, RecordedFrame]] = [("final", final_frame)]
+    post_throw_frames = [fr for fr in frames if fr.phase == "throw_herbicide"]
+    if post_throw_frames:
+        check_frames.insert(0, ("post_throw", post_throw_frames[-1]))
+    for label, cfr in check_frames:
+        if len(cfr.weed_poses) < len(WEED_BOTTLE_NAMES):
+            failures.append(f"Missing own weed telemetry at {label}: {len(cfr.weed_poses)}/3")
+            continue
+        for wname, wy0 in zip(WEED_BOTTLE_NAMES, RED_WEED_BOTTLE_Y):
+            wp = cfr.weed_poses.get(wname)
+            if wp is None:
+                failures.append(f"Own weed {wname} missing at {label}")
+                continue
+            wtilt = bottle_tilt_deg(wp.roll, wp.pitch)
+            wdisp = math.hypot(wp.x - RED_WEED_ZONE_CENTER_X, wp.y - wy0)
+            wz_err = abs(wp.z - weed_rest_z)
+            if (
+                math.radians(wtilt) > cfg.bottle_upright_max_tilt_rad
+                or wz_err > cfg.bottle_ground_z_tolerance_m
+                or wdisp > own_weed_max_disp_m
+            ):
+                failures.append(
+                    f"Own weed {wname} disturbed at {label}: tilt={wtilt:.1f} deg, "
+                    f"disp={wdisp * 1000.0:.1f} mm, dz={wz_err * 1000.0:.1f} mm"
+                )
+    if ref_result.own_weeds_grounded_count != 3:
+        failures.append(
+            f"Expected all 3/3 own weeds grounded intact, got {ref_result.own_weeds_grounded_count}/3"
+        )
     if not ref_result.gobuzaki_achieved:
         failures.append("Gobuzaki (5+ zones) not achieved")
     if not ref_result.mankai_achieved:
