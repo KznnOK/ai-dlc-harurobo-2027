@@ -133,7 +133,7 @@ class HerbicideThrowParams:
     windup_hold_sec: float = 0.20
     preopen_hold_sec: float = 0.20  # Static +195 deg pre-open to full 55 deg (supported by z=54 mm lower rib)
     throw_clamp_open_delay_sec: float = 0.0  # Clamp already 55 deg open before forward acceleration starts
-    throw_omega_radps: float = 14.5  # High-speed forward swing (within 15 rad/s joint limit) for 4-5/5 weed hit
+    throw_omega_radps: float = 14.8  # High-speed forward swing (within 15 rad/s joint limit) for reliable >1.0 m range & weed hit
     post_release_observe_sec: float = 1.25
 
     # Field obstacle (Common Zone rails) and weed target layout (robot at x = 0 after approach)

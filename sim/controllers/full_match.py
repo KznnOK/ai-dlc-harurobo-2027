@@ -492,9 +492,9 @@ class FullMatchParams:
 
     @property
     def herbicide_shoot_robot_xy_m(self) -> tuple[float, float]:
-        """Robot (x, y) facing east (yaw=0) aligned with proven Common Zone rail offset (0.550 m)."""
+        """Robot (x, y) facing east (yaw=0) at X=2.862 m (clear of red_weed_03 & rails, 0.957 m to blue_weed_03)."""
         return (
-            COMMON_ZONE_RAIL_LEFT_MIN_X - self.herbicide_params.common_zone_near_rail_x_m,
+            COMMON_ZONE_RAIL_LEFT_MIN_X - 0.450,
             TARGET_OPPONENT_WEED_XY_M[1],
         )
 
@@ -2296,13 +2296,13 @@ def _analyze_herbicide_throw_in_match(
     ]
     wood_clearance_z = min(over_rails) if over_rails else None
 
-    # First landing point after reaching flight height (z drops <= 0.12 m after x > shoot_x + 0.45 m)
+    # First landing point after reaching flight height (z drops <= 0.08 m < wood rail height 0.089 m)
     landing_pose = flight_trace[-1] if flight_trace else frames[-1].herbicide_pose
     seen_high = False
     for fp in flight_trace:
         if fp.z >= 0.25:
             seen_high = True
-        if seen_high and fp.x >= (shoot_x + 0.45) and fp.z <= 0.12:
+        if seen_high and fp.x >= (shoot_x + 0.45) and fp.z <= 0.08:
             landing_pose = fp
             break
 
