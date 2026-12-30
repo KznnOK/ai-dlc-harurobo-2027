@@ -240,6 +240,9 @@ class RefereeResult:
     opponent_weeds_knocked_down_names: tuple[str, ...]
     max_simultaneous_grasped: int
     violations: tuple[ViolationEvent, ...]
+    opponent_weed_knockdown_time_s: float | None = None
+    sakura_completed_time_s: float | None = None
+    mankai_declared_time_s: float | None = None
 
     @property
     def total_score(self) -> int:
@@ -249,6 +252,18 @@ class RefereeResult:
     def passed(self) -> bool:
         """True if no rule violations were detected during the run."""
         return len(self.violations) == 0
+
+    @property
+    def task_order_valid(self) -> bool:
+        """True iff dice_done < herbicide_hit < sakura_done < mankai_declared."""
+        t_dice = self.dice_change_time_s
+        t_herb = self.opponent_weed_knockdown_time_s
+        t_sakura = self.sakura_completed_time_s
+        t_mankai = self.mankai_declared_time_s
+        if None in (t_dice, t_herb, t_sakura, t_mankai):
+            return False
+        assert t_dice is not None and t_herb is not None and t_sakura is not None and t_mankai is not None
+        return t_dice < t_herb < t_sakura < t_mankai
 
     @property
     def violation_codes(self) -> tuple[ViolationCode, ...]:
@@ -282,6 +297,22 @@ class RefereeResult:
                     if self.dice_change_time_s is not None
                     else None
                 ),
+                "opponent_weed_knockdown_time_s": (
+                    round(self.opponent_weed_knockdown_time_s, 4)
+                    if self.opponent_weed_knockdown_time_s is not None
+                    else None
+                ),
+                "sakura_completed_time_s": (
+                    round(self.sakura_completed_time_s, 4)
+                    if self.sakura_completed_time_s is not None
+                    else None
+                ),
+                "mankai_declared_time_s": (
+                    round(self.mankai_declared_time_s, 4)
+                    if self.mankai_declared_time_s is not None
+                    else None
+                ),
+                "task_order_valid": self.task_order_valid,
                 "sakura_placed_count": self.sakura_placed_count,
                 "sakura_placed_zones": list(self.sakura_placed_zones),
                 "gobuzaki_achieved": self.gobuzaki_achieved,

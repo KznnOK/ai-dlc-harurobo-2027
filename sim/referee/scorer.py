@@ -350,6 +350,9 @@ def evaluate_run(
     area2_entry_time_s: float | None = None
     dice_changed = False
     dice_change_time_s: float | None = None
+    opponent_weed_knockdown_time_s: float | None = None
+    sakura_completed_time_s: float | None = None
+    mankai_declared_time_s: float | None = None
     max_simultaneous_grasped = 0
 
     violations: list[ViolationEvent] = []
@@ -463,11 +466,22 @@ def evaluate_run(
             )
 
         # 7. Weed bottle grounding & opponent weed knockdown
-        _own_grounded, own_ungrounded, _opp_fallen = _evaluate_weeds(snap, team, cfg)
+        _own_grounded, own_ungrounded, opp_fallen = _evaluate_weeds(snap, team, cfg)
         own_weeds_all_grounded = own_ungrounded == 0
+        if opponent_weed_knockdown_time_s is None and len(opp_fallen) >= 1:
+            opponent_weed_knockdown_time_s = snap.time_s
 
         # 8. Common zone sakura placement order & weed precondition
         _by_zone, any_occupied, own_occupied = _common_zone_occupancy(snap, team, cfg)
+        own_prior_now = len(own_occupied - {MANKAI_ZONE_INDEX})
+        mankai_achieved_now = (
+            own_prior_now >= GOBUZAKI_REQUIRED_ZONES
+            and MANKAI_ZONE_INDEX in own_occupied
+        )
+        if sakura_completed_time_s is None and mankai_achieved_now and len(own_occupied) >= 6:
+            sakura_completed_time_s = snap.time_s
+        if mankai_declared_time_s is None and snap.robot.mankai_declared and mankai_achieved_now:
+            mankai_declared_time_s = snap.time_s
         newly_placed_own_zones = sorted(own_occupied - prev_own_zones)
         # On a single-snapshot run (snap_idx == 0 and len == 1), check existing placements too.
         zones_to_validate = (
@@ -614,6 +628,9 @@ def evaluate_run(
         opponent_weeds_knocked_down_names=opp_fallen_names,
         max_simultaneous_grasped=max_simultaneous_grasped,
         violations=tuple(violations),
+        opponent_weed_knockdown_time_s=opponent_weed_knockdown_time_s,
+        sakura_completed_time_s=sakura_completed_time_s,
+        mankai_declared_time_s=mankai_declared_time_s,
     )
 
 
