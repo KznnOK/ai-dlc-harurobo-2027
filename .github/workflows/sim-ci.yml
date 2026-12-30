@@ -81,6 +81,10 @@ jobs:
             echo "" >> "${GITHUB_STEP_SUMMARY}"
             cat artifacts/full_match_report.md >> "${GITHUB_STEP_SUMMARY}"
           fi
+          if [ -f artifacts/v2_step1_curve_drive_report.md ]; then
+            echo "" >> "${GITHUB_STEP_SUMMARY}"
+            cat artifacts/v2_step1_curve_drive_report.md >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
       - name: Upload simulation evaluation report artifacts
         if: always()
