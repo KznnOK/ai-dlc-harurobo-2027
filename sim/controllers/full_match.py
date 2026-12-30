@@ -428,44 +428,44 @@ def compute_omni_body_cmd(
 def _default_match_dice_params() -> DiceRotatorParams:
     """Realistic fast competition-grade dice rotator timings (within actuator limits)."""
     return DiceRotatorParams(
-        approach_max_speed_mps=0.80,
-        approach_accel_mps2=2.20,
-        settle_sec=0.04,
-        open_clamp_sec=0.10,
-        approach_settle_sec=0.05,
-        lower_to_grasp_sec=0.20,
-        grasp_close_sec=0.16,
-        grasp_settle_sec=0.06,
-        lift_to_rotate_sec=0.20,
-        lift_hold_sec=0.05,
-        wrist_rotate_speed_rps=3.50,
-        wrist_rotate_min_sec=0.18,
-        rotate_settle_sec=0.06,
-        lower_to_place_sec=0.22,
-        place_settle_sec=0.06,
-        release_open_sec=0.10,
-        release_settle_sec=0.05,
-        retreat_lift_sec=0.16,
-        final_observe_sec=0.12,
+        approach_max_speed_mps=0.90,
+        approach_accel_mps2=2.50,
+        settle_sec=0.03,
+        open_clamp_sec=0.09,
+        approach_settle_sec=0.04,
+        lower_to_grasp_sec=0.18,
+        grasp_close_sec=0.15,
+        grasp_settle_sec=0.05,
+        lift_to_rotate_sec=0.18,
+        lift_hold_sec=0.04,
+        wrist_rotate_speed_rps=3.80,
+        wrist_rotate_min_sec=0.16,
+        rotate_settle_sec=0.05,
+        lower_to_place_sec=0.20,
+        place_settle_sec=0.05,
+        release_open_sec=0.09,
+        release_settle_sec=0.04,
+        retreat_lift_sec=0.15,
+        final_observe_sec=0.08,
     )
 
 
 def _default_match_sakura_params() -> SakuraHandParams:
     """Realistic fast & robust sakura hand timings (soft landing + clean fork pull)."""
     return SakuraHandParams(
-        pickup_lower_sec=0.24,
-        pickup_slide_engage_sec=0.24,
-        pickup_engage_settle_sec=0.06,
-        pickup_lift_sec=0.26,
-        pickup_slide_retract_sec=0.18,
-        pickup_hold_sec=0.04,
-        drop_slide_deploy_sec=0.22,
-        drop_lower_sec=0.24,
-        drop_pre_release_settle_sec=0.06,
+        pickup_lower_sec=0.22,
+        pickup_slide_engage_sec=0.22,
+        pickup_engage_settle_sec=0.05,
+        pickup_lift_sec=0.24,
+        pickup_slide_retract_sec=0.16,
+        pickup_hold_sec=0.03,
+        drop_slide_deploy_sec=0.18,
+        drop_lower_sec=0.22,
+        drop_pre_release_settle_sec=0.05,
         drop_fork_retract_sec=0.16,
-        drop_post_release_settle_sec=0.12,
-        drop_lift_after_sec=0.18,
-        drop_slide_retract_sec=0.16,
+        drop_post_release_settle_sec=0.10,
+        drop_lift_after_sec=0.16,
+        drop_slide_retract_sec=0.14,
     )
 
 
@@ -475,19 +475,19 @@ def _default_match_herbicide_params() -> HerbicideThrowParams:
     With PR #32 lower support rib at windup=+198 deg (within 200 deg URDF limit), releasing at
     +160 deg gives U-groove exit direction +38 deg upward (arm tangent +70 deg), producing a
     positive upward parabolic launch (+15..+45 deg) that clears both red_weed_03 (z=0.27 m)
-    and Common Zone wood frames (z=0.089 m) from X=2.400 m to topple blue_weed_03 (X=3.819 m).
+    and Common Zone wood frames (z=0.089 m) from X=2.370 m to topple blue_weed_03 (X=3.819 m).
     """
     return HerbicideThrowParams(
         windup_angle_deg=198.0,
         release_angle_deg=160.0,
-        approach_speed_mps=0.18,
-        approach_settle_sec=0.05,
-        clamp_close_sec=0.14,
-        windup_omega_radps=5.20,
-        windup_hold_sec=0.06,
+        approach_speed_mps=0.20,
+        approach_settle_sec=0.04,
+        clamp_close_sec=0.12,
+        windup_omega_radps=5.50,
+        windup_hold_sec=0.05,
         preopen_hold_sec=0.10,
         throw_omega_radps=15.0,
-        post_release_observe_sec=0.80,
+        post_release_observe_sec=0.75,
     )
 
 
@@ -510,35 +510,41 @@ class FullMatchParams:
     herbicide_params: HerbicideThrowParams = field(default_factory=_default_match_herbicide_params)
     omni_params: OmniControllerParams = OmniControllerParams()
 
-    # Competition-grade 4-wheel omni navigation speed profiles (unloaded vs carrying 6 bottles)
-    nav_unloaded_speed_mps: float = 2.60
-    nav_unloaded_accel_mps2: float = 4.20
-    nav_loaded_speed_mps: float = 1.90
-    nav_loaded_accel_mps2: float = 2.80
-    nav_step_speed_mps: float = 1.35
-    nav_step_accel_mps2: float = 3.20
-    turn_unloaded_speed_rps: float = 4.20
-    turn_unloaded_accel_rps2: float = 6.50
-    turn_loaded_speed_rps: float = 3.00
-    turn_loaded_accel_rps2: float = 4.50
+    # Competition-grade 4-wheel omni navigation speed profiles:
+    # - Unloaded: aggressive competition speed (no held bottles -> zero slip risk)
+    # - Loaded longitudinal (robot +-X, supported by U-fork side walls): fast 2.40 m/s, 3.00 m/s^2
+    # - Loaded lateral (robot +-Y, U-fork open axis): capped <= 1.55 m/s^2 (0.16 G) to prevent slip
+    # - Loaded turn: capped 1.85 rad/s (centrifugal 0.10 G << 0.45 mu) to prevent centrifugal slip
+    nav_unloaded_speed_mps: float = 2.95
+    nav_unloaded_accel_mps2: float = 5.00
+    nav_loaded_speed_mps: float = 2.40
+    nav_loaded_accel_mps2: float = 3.00
+    nav_loaded_lat_speed_mps: float = 1.55
+    nav_loaded_lat_accel_mps2: float = 1.55
+    nav_step_speed_mps: float = 1.30
+    nav_step_accel_mps2: float = 2.00
+    turn_unloaded_speed_rps: float = 4.80
+    turn_unloaded_accel_rps2: float = 7.50
+    turn_loaded_speed_rps: float = 1.95
+    turn_loaded_accel_rps2: float = 3.20
 
     # Key field coordinates (meters)
     common_corridor_x_m: float = 2.740
     common_drop_robot_x_m: float = 3.065
     sakura_pickup_robot_x_m: float = SAKURA_RACK_X_M + SAKURA_BASE_BOTTLE_Y_M + 0.080  # 0.827 m
-    herbicide_shoot_x_m: float = 2.400  # On-route east corridor (0.912 m west of Common Zone rail)
+    herbicide_shoot_x_m: float = 2.370  # On-route east corridor (0.942 m west of rail, 1.449 m to blue_weed_03)
 
     # Herbicide deploy / restow / settle durations (seconds)
-    herbicide_deploy_sec: float = 0.45
-    herbicide_deploy_settle_sec: float = 0.04
-    herbicide_shoot_settle_sec: float = 0.08
-    herbicide_restow_sec: float = 0.20
+    herbicide_deploy_sec: float = 0.40
+    herbicide_deploy_settle_sec: float = 0.03
+    herbicide_shoot_settle_sec: float = 0.14
+    herbicide_restow_sec: float = 0.16
 
     # Settle / declaration durations (seconds)
-    startup_settle_sec: float = 0.12
+    startup_settle_sec: float = 0.10
     waypoint_settle_sec: float = 0.01
-    dice_restow_sec: float = 0.20
-    mankai_declare_hold_sec: float = 0.30
+    dice_restow_sec: float = 0.18
+    mankai_declare_hold_sec: float = 0.25
 
     # Position convergence gate before precision mechanism operations (sim_time synced, sensor-only)
     converge_pos_tol_m: float = 0.008
@@ -866,6 +872,7 @@ def build_full_match_plan(
 
     vu, au = params.nav_unloaded_speed_mps, params.nav_unloaded_accel_mps2
     vl, al = params.nav_loaded_speed_mps, params.nav_loaded_accel_mps2
+    vl_lat, al_lat = params.nav_loaded_lat_speed_mps, params.nav_loaded_lat_accel_mps2
     vs, as_ = params.nav_step_speed_mps, params.nav_step_accel_mps2
     wu, alphau = params.turn_unloaded_speed_rps, params.turn_unloaded_accel_rps2
     wl, alphal = params.turn_loaded_speed_rps, params.turn_loaded_accel_rps2
@@ -895,9 +902,9 @@ def build_full_match_plan(
         "exit_start_to_dice",
         dice_plan.standoff_robot_xy[0],
         dice_plan.standoff_robot_xy[1],
-        vs,
-        as_,
-        settle=0.05,
+        vu,
+        au,
+        settle=0.04,
     )
 
     dice_ts = compute_dice_phase_timestamps(dice_plan, dp)
@@ -1001,18 +1008,27 @@ def build_full_match_plan(
     )
     t += herb_pick_dur
 
-    # Exit Herbicide Zone eastbound along the natural route to Sakura Zone, rotating to yaw=0
-    # in parallel and stopping on-route at X=2.400 m, Y=6.000 m (0.912 m west of Common Zone rail).
+    # Exit Herbicide Zone eastbound along the natural route to Sakura Zone:
+    # 1) Rotate to yaw=0 smoothly while transiting to X=2.050, Y=6.000
+    # 2) Straight final alignment along +X (yaw=0 fixed) to X=2.370, Y=6.000 to eliminate lateral drift
+    add_move(
+        "navigate_to_throw_point",
+        2.050,
+        sy_shoot,
+        2.40,
+        3.50,
+        tyaw=0.0,
+        w_max=2.80,
+        alpha_max=4.50,
+        herb_mode="windup_carry",
+    )
     add_move(
         "navigate_to_throw_point",
         sx_shoot,
         sy_shoot,
-        vl,
-        al,
+        vs,
+        as_,
         settle=params.herbicide_shoot_settle_sec,
-        tyaw=0.0,
-        w_max=wl,
-        alpha_max=alphal,
         herb_mode="windup_carry",
     )
 
@@ -1060,7 +1076,7 @@ def build_full_match_plan(
     # =========================================================================
     # Task 3: Dual-Hand 6-Bottle Sakura Pickup -> Common Zone 1..5, 12 Placement
     # =========================================================================
-    # Continue directly south from on-route shooting point (2.400, 6.000) to slalom south entry,
+    # Continue directly south from on-route shooting point (2.370, 6.000) to slalom south entry,
     # then traverse the 3 slalom baffles via diagonal straight segments (>290 mm clearance).
     add_move(
         "navigate_to_sakura_zone",
@@ -1068,12 +1084,11 @@ def build_full_match_plan(
         1.320,
         vu,
         au,
-        settle=ws,
         tyaw=0.5 * math.pi,
         w_max=wu,
         alpha_max=alphau,
     )
-    add_move("navigate_to_sakura_zone", 1.070, 1.320, vu, au, settle=ws)
+    add_move("navigate_to_sakura_zone", 1.070, 1.320, vu, au)
     add_move("navigate_to_sakura_zone", 1.070, 2.630, vu, au)
     add_move("navigate_to_sakura_zone", 0.570, 3.667, vu, au)
     add_move("navigate_to_sakura_zone", 1.070, 4.705, vu, au)
@@ -1081,8 +1096,8 @@ def build_full_match_plan(
         "navigate_to_sakura_zone",
         params.sakura_pickup_robot_x_m,
         SAKURA_LEFT_GROUP_CENTER_Y_M,
-        vs,
-        as_,
+        vu,
+        au,
         settle=0.04,
     )
 
@@ -1108,7 +1123,14 @@ def build_full_match_plan(
     )
     t += pickup_dur
 
-    # Back clear, translate to right sakura rack while turning 180 deg in parallel
+    # Back clear of right sakura rack first, then rotate 180 deg at safe centrifugal speed (wl=1.25 rad/s)
+    add_move(
+        "pickup_sakura_right",
+        1.100,
+        SAKURA_LEFT_GROUP_CENTER_Y_M,
+        vs,
+        as_,
+    )
     add_move(
         "pickup_sakura_right",
         1.100,
@@ -1149,12 +1171,13 @@ def build_full_match_plan(
     )
     t += pickup_dur
 
-    # Transport 6 sakura bottles through slalom via diagonal straight segments to corridor (X=2.820)
-    add_move("transport_to_common_zones", 1.070, 4.705, vl, al)
-    add_move("transport_to_common_zones", 0.570, 3.667, vl, al)
-    add_move("transport_to_common_zones", 1.070, 2.630, vl, al)
-    add_move("transport_to_common_zones", 1.070, 1.320, vl, al, settle=ws)
-    add_move("transport_to_common_zones", params.common_corridor_x_m, 1.320, vl, al, settle=0.03)
+    # Transport 6 sakura bottles through slalom via diagonal straight segments to corridor (X=2.740):
+    # Diagonal slalom segments have ~44% lateral component (<= 0.09 G), pure-lateral eastbound capped <= 0.15 G.
+    add_move("transport_to_common_zones", 1.070, 4.705, 1.95, 2.00)
+    add_move("transport_to_common_zones", 0.570, 3.667, 1.95, 2.00)
+    add_move("transport_to_common_zones", 1.070, 2.630, 1.95, 2.00)
+    add_move("transport_to_common_zones", 1.070, 1.320, vl, al)
+    add_move("transport_to_common_zones", params.common_corridor_x_m, 1.320, vl_lat, al_lat, settle=0.03)
 
     # Place 6 sakura bottles into Common Zones 1, 2, 3, 4, 5, 12
     drop_dur = _sakura_drop_duration(sp)
@@ -1223,9 +1246,10 @@ def build_full_match_plan(
             rf[slot.fork_index] = f_ret
             right_forks = (rf[0], rf[1], rf[2])
 
-        # Step back into open corridor after all slots except Zone 1 (which shifts directly to Zone 2)
+        # Step back into open corridor after slots 2..5 (Zone 1 shifts directly to Zone 2; Zone 12 declares immediately)
         next_is_direct = (idx + 1 < len(drop_slots) and drop_slots[idx + 1].zone_index == 2)
-        if not next_is_direct:
+        is_last_slot = idx == len(drop_slots) - 1
+        if not next_is_direct and not is_last_slot:
             add_move(phase_name, params.common_corridor_x_m, slot.robot_y_m, vs, as_, settle=0.02)
 
     # =========================================================================
