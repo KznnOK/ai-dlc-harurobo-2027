@@ -116,8 +116,8 @@ class HerbicideThrowParams:
 
     # Key elevation angles (deg: +X = 0, +Z = +90, -X = +180)
     pickup_angle_deg: float = cad_spec.HERBICIDE_PICKUP_ANGLE_DEG  # -58.0
-    windup_angle_deg: float = 195.0  # Within 200 deg limit (+15 mm above dice tower) for 47 deg accel stroke
-    release_angle_deg: float = 148.0  # U-groove exit (+26 deg upward) -> clears wood frames to 1.2 m
+    windup_angle_deg: float = 195.0  # Within 200 deg URDF limit (+15 mm above dice tower) for upward throw stroke
+    release_angle_deg: float = 158.0  # U-groove exit (+36 deg upward) -> true upward parabola clearing wood frames
     # Negative squeeze command (within HERBICIDE_CLAMP_LOWER_ANGLE_DEG = -7.0 deg) for firm
     # compression grasp without oscillation on the low-inertia clamp jaw links.
     clamp_closed_deg: float = -4.0
@@ -133,7 +133,7 @@ class HerbicideThrowParams:
     windup_hold_sec: float = 0.20
     preopen_hold_sec: float = 0.20  # Static +195 deg pre-open to full 55 deg (supported by z=54 mm lower rib)
     throw_clamp_open_delay_sec: float = 0.0  # Clamp already 55 deg open before forward acceleration starts
-    throw_omega_radps: float = 14.5  # High-speed forward swing (within 15 rad/s joint limit) for 4-5/5 weed hit
+    throw_omega_radps: float = 15.0  # High-speed forward swing (at 15 rad/s joint limit) for reliable upward throw
     post_release_observe_sec: float = 1.25
 
     # Field obstacle (Common Zone rails) and weed target layout (robot at x = 0 after approach)

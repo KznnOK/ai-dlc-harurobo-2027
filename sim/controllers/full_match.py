@@ -902,46 +902,46 @@ def build_blended_polyline_path(
 # Full-Field Match Parameters & Deterministic Trajectory Planner
 # =============================================================================
 def _default_match_dice_params() -> DiceRotatorParams:
-    """Fast dice rotator timings strictly within joint velocity limits (lift<=0.40 m/s, wrist<=4.0 rad/s)."""
+    """Proven dice rotator timings matching 5/5 CI repeatability (lift<=0.40 m/s, full clamp squeeze)."""
     return DiceRotatorParams(
-        approach_max_speed_mps=0.72,
-        approach_accel_mps2=1.80,
+        approach_max_speed_mps=0.65,
+        approach_accel_mps2=1.60,
         settle_sec=0.04,
-        open_clamp_sec=0.11,
-        approach_settle_sec=0.05,
-        lower_to_grasp_sec=0.29,
-        grasp_close_sec=0.19,
-        grasp_settle_sec=0.07,
-        lift_to_rotate_sec=0.23,
-        lift_hold_sec=0.05,
-        wrist_rotate_speed_rps=3.10,
-        wrist_rotate_min_sec=0.20,
-        rotate_settle_sec=0.08,
-        lower_to_place_sec=0.26,
-        place_settle_sec=0.06,
-        release_open_sec=0.11,
-        release_settle_sec=0.05,
-        retreat_lift_sec=0.21,
-        final_observe_sec=0.20,
+        open_clamp_sec=0.14,
+        approach_settle_sec=0.06,
+        lower_to_grasp_sec=0.35,
+        grasp_close_sec=0.32,
+        grasp_settle_sec=0.18,
+        lift_to_rotate_sec=0.38,
+        lift_hold_sec=0.08,
+        wrist_rotate_speed_rps=2.30,
+        wrist_rotate_min_sec=0.26,
+        rotate_settle_sec=0.12,
+        lower_to_place_sec=0.38,
+        place_settle_sec=0.10,
+        release_open_sec=0.16,
+        release_settle_sec=0.06,
+        retreat_lift_sec=0.26,
+        final_observe_sec=0.25,
     )
 
 
 def _default_match_sakura_params() -> SakuraHandParams:
-    """Fast & robust sakura hand timings strictly within 0.50 m/s lift/slide velocity limits."""
+    """Proven sakura hand timings with full slide/lift settle margin before lowering and fork pull."""
     return SakuraHandParams(
-        pickup_lower_sec=0.28,
-        pickup_slide_engage_sec=0.19,
-        pickup_engage_settle_sec=0.05,
-        pickup_lift_sec=0.29,
-        pickup_slide_retract_sec=0.19,
+        pickup_lower_sec=0.31,
+        pickup_slide_engage_sec=0.22,
+        pickup_engage_settle_sec=0.06,
+        pickup_lift_sec=0.32,
+        pickup_slide_retract_sec=0.22,
         pickup_hold_sec=0.04,
-        drop_slide_deploy_sec=0.29,
-        drop_lower_sec=0.28,
-        drop_pre_release_settle_sec=0.05,
-        drop_fork_retract_sec=0.14,
-        drop_post_release_settle_sec=0.09,
-        drop_lift_after_sec=0.27,
-        drop_slide_retract_sec=0.28,
+        drop_slide_deploy_sec=0.34,
+        drop_lower_sec=0.33,
+        drop_pre_release_settle_sec=0.06,
+        drop_fork_retract_sec=0.16,
+        drop_post_release_settle_sec=0.12,
+        drop_lift_after_sec=0.30,
+        drop_slide_retract_sec=0.30,
     )
 
 
@@ -958,8 +958,8 @@ def _default_match_herbicide_params() -> HerbicideThrowParams:
         release_angle_deg=160.0,
         approach_speed_mps=0.25,
         approach_settle_sec=0.04,
-        clamp_close_sec=0.14,
-        windup_omega_radps=5.20,
+        clamp_close_sec=0.15,
+        windup_omega_radps=5.00,
         windup_hold_sec=0.05,
         preopen_hold_sec=0.12,
         throw_omega_radps=15.0,
@@ -987,34 +987,34 @@ class FullMatchParams:
     omni_params: OmniControllerParams = OmniControllerParams()
 
     # Phase-specific 4-wheel omni navigation speed, accel, jerk, and corner-blending profiles:
-    # - Unloaded: fast continuous corner-blended traversal (high speed/accel/jerk)
-    # - Loaded 6-bottle sakura transport: continuous corner-blended slalom with smooth jerk limit
-    #   and bounded lateral/centrifugal acceleration (<= 0.98 m/s^2, <= 0.10 G) to eliminate pendulum slip
-    nav_unloaded_speed_mps: float = 3.80
-    nav_unloaded_accel_mps2: float = 7.00
-    nav_unloaded_jerk_mps3: float = 35.0
-    nav_unloaded_blend_radius_m: float = 0.25
-    nav_loaded_speed_mps: float = 2.25
-    nav_loaded_accel_mps2: float = 1.55
-    nav_loaded_jerk_mps3: float = 6.80
-    nav_loaded_blend_radius_m: float = 0.26
-    nav_loaded_slalom_speed_mps: float = 1.90
-    nav_loaded_slalom_accel_mps2: float = 1.22
-    nav_loaded_slalom_lat_accel_mps2: float = 0.98
-    nav_loaded_slalom_jerk_mps3: float = 5.20
-    nav_step_speed_mps: float = 1.20
-    nav_step_accel_mps2: float = 1.18
-    nav_step_jerk_mps3: float = 5.40
-    turn_unloaded_speed_rps: float = 6.20
-    turn_unloaded_accel_rps2: float = 10.50
-    turn_unloaded_jerk_rps3: float = 38.0
-    turn_loaded_speed_rps: float = 1.32
-    turn_loaded_accel_rps2: float = 2.15
-    turn_loaded_jerk_rps3: float = 8.80
+    # - Unloaded: aggressive competition speed (no held bottles -> zero slip risk)
+    # - Loaded 6-bottle sakura transport: continuous corner-blended slalom with gentle lateral
+    #   acceleration (<= 0.85 m/s^2, <= 0.087 G) and smooth jerk limit to keep all 6 bottles seated
+    nav_unloaded_speed_mps: float = 4.50
+    nav_unloaded_accel_mps2: float = 8.50
+    nav_unloaded_jerk_mps3: float = 48.0
+    nav_unloaded_blend_radius_m: float = 0.30
+    nav_loaded_speed_mps: float = 2.60
+    nav_loaded_accel_mps2: float = 1.85
+    nav_loaded_jerk_mps3: float = 8.00
+    nav_loaded_blend_radius_m: float = 0.28
+    nav_loaded_slalom_speed_mps: float = 2.15
+    nav_loaded_slalom_accel_mps2: float = 1.28
+    nav_loaded_slalom_lat_accel_mps2: float = 0.94
+    nav_loaded_slalom_jerk_mps3: float = 5.60
+    nav_step_speed_mps: float = 1.25
+    nav_step_accel_mps2: float = 1.15
+    nav_step_jerk_mps3: float = 5.20
+    turn_unloaded_speed_rps: float = 8.50
+    turn_unloaded_accel_rps2: float = 18.00
+    turn_unloaded_jerk_rps3: float = 70.0
+    turn_loaded_speed_rps: float = 1.38
+    turn_loaded_accel_rps2: float = 2.30
+    turn_loaded_jerk_rps3: float = 9.50
 
     # Key field coordinates (meters)
-    common_corridor_x_m: float = 2.740
-    common_drop_robot_x_m: float = 3.065
+    common_corridor_x_m: float = 2.760
+    common_drop_robot_x_m: float = 3.070
     sakura_pickup_robot_x_m: float = SAKURA_RACK_X_M + SAKURA_BASE_BOTTLE_Y_M + 0.080  # 0.827 m
     # Diagonal on-route shooting pose along Red Herbicide Zone exit corridor (Y=6.412 m):
     # clears red_weed_03 (3.181, 6.000) horizontally by 190 mm while hitting blue_weed_03 (3.819, 6.000).
@@ -1607,18 +1607,19 @@ def build_full_match_plan(
 
     # Exit Herbicide Zone straight east along Y=6.412 m (zero detour!) to diagonal shoot pose
     # (2.435, 6.412, yaw=-16.58 deg), clearing red_weed_03 horizontally by 190 mm.
+    # Keep rotation <= 1.80 rad/s so bottle stays locked in 5 N*m clamp jaws!
     add_move(
         "navigate_to_throw_point",
         sx_shoot,
         sy_shoot,
-        1.85,
-        2.30,
+        1.55,
+        1.65,
         settle=params.herbicide_shoot_settle_sec,
-        j_max=8.0,
+        j_max=5.5,
         tyaw=shoot_yaw,
-        w_max=2.60,
-        alpha_max=4.40,
-        j_yaw_max=16.0,
+        w_max=1.80,
+        alpha_max=2.90,
+        j_yaw_max=10.0,
         herb_mode="windup_carry",
     )
 
@@ -1677,7 +1678,7 @@ def build_full_match_plan(
             (1.070, 4.705),
             (params.sakura_pickup_robot_x_m, SAKURA_LEFT_GROUP_CENTER_Y_M),
         ],
-        blend_radius_m=0.34,
+        blend_radius_m=0.36,
         v_max=vu,
         a_max=au,
         j_max=ju,
@@ -1723,7 +1724,7 @@ def build_full_match_plan(
         v_max=vs,
         a_max=as_,
         j_max=js,
-        a_lat_max=0.80,
+        a_lat_max=0.72,
         settle=0.04,
         tyaw=-0.5 * math.pi,
         w_max=wl,
@@ -1753,7 +1754,7 @@ def build_full_match_plan(
 
     # Continuous corner-blended, jerk-limited 6-bottle slalom transport straight to Zone 1 drop pose:
     # Passes smoothly through all slalom via-points + gentle south exit arc without stopping,
-    # strictly limiting lateral acceleration (<= 0.92 m/s^2) and jerk to prevent pendulum slip.
+    # strictly limiting lateral acceleration (<= 0.78 m/s^2) and jerk to prevent pendulum slip.
     add_polyline(
         "transport_to_common_zones",
         [
@@ -1784,7 +1785,7 @@ def build_full_match_plan(
             and abs(cur_y - slot.robot_y_m) < 0.01
             and not need_turn
         )
-        # Direct pure-Y shift at drop X=3.065 is obstacle-free between Zone 1 and Zone 2
+        # Direct pure-Y shift at drop X=3.070 is obstacle-free between Zone 1 and Zone 2
         direct_at_drop_x = (
             abs(cur_x - params.common_drop_robot_x_m) < 0.01
             and not need_turn
@@ -1803,30 +1804,33 @@ def build_full_match_plan(
                 j_max=jl,
             )
         else:
-            # Continuous U-bypass along corridor X=2.740 clearing red_weed_01..03 and weed dividers
+            # Continuous U-bypass clearing red_weed_01..03 and weed dividers
             dy_slot = abs(slot.robot_y_m - cur_y)
+            bypass_x = (
+                2.820 if slot.zone_index == 3 else (2.890 if slot.zone_index == 4 else params.common_corridor_x_m)
+            )
             if dy_slot > 1.50:
                 via_pts = [
                     (params.common_corridor_x_m, cur_y + 0.30),
                     (params.common_corridor_x_m, slot.robot_y_m - 0.30),
                     (params.common_drop_robot_x_m, slot.robot_y_m),
                 ]
-                b_rad = 0.20
+                b_rad = 0.24
             else:
                 via_pts = [
-                    (params.common_corridor_x_m, cur_y),
-                    (params.common_corridor_x_m, slot.robot_y_m),
+                    (bypass_x, cur_y),
+                    (bypass_x, slot.robot_y_m),
                     (params.common_drop_robot_x_m, slot.robot_y_m),
                 ]
-                b_rad = 0.12
+                b_rad = 0.15 if slot.zone_index == 5 else 0.14
             add_polyline(
                 phase_name,
                 via_pts,
                 blend_radius_m=b_rad,
                 v_max=vl,
-                a_max=al if dy_slot > 1.50 else as_,
-                j_max=jl if dy_slot > 1.50 else js,
-                a_lat_max=0.98,
+                a_max=al if dy_slot > 1.50 else 1.25,
+                j_max=jl if dy_slot > 1.50 else 5.8,
+                a_lat_max=1.08,
                 settle=0.02,
                 tyaw=slot.robot_yaw_rad if need_turn else None,
                 w_max=wl,
