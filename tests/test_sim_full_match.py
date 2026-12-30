@@ -313,7 +313,7 @@ def test_evaluate_full_match_telemetry_and_reports(tmp_path: Path) -> None:
     assert loaded["total_score"] == 480
     assert loaded["passed"] is True
     md_text = md_path.read_text(encoding="utf-8")
-    assert "Full-Field Phase A Autonomous Match Report" in md_text
+    assert "Full-Field Autonomous Match Report" in md_text
     assert "/referee/mankai_declaration" in md_text
     assert "480 / 480 pts" in md_text
     assert render_full_match_report_markdown(report, ref_result) == md_text
@@ -327,7 +327,10 @@ def test_full_field_phase_a_autonomous_match_gazebo() -> None:
     eval_dir_env = os.environ.get("HARUROBO_EVAL_DIR")
     output_dir = Path(eval_dir_env) if eval_dir_env else Path("artifacts")
 
-    params = FullMatchParams(dice_scenario="face6_minus_y_plus90")
+    params = FullMatchParams(
+        dice_scenario="face6_minus_y_plus90",
+        localization_mode="sensor",
+    )
     report, _ref_result = run_full_match(
         params,
         gui=False,
@@ -337,6 +340,14 @@ def test_full_field_phase_a_autonomous_match_gazebo() -> None:
 
     assert not report.timed_out, f"Full match timed out: {report.failure_reasons}"
     assert not report.fatal_errors, f"Fatal Gazebo errors: {report.fatal_errors}"
+    assert report.localization_mode == "sensor"
+    assert report.localization_metrics["lidar_update_count"] > 100
+    assert report.localization_metrics["pos_rmse_mm"] <= 15.0, (
+        f"Position RMSE exceeded 15 mm: {report.localization_metrics}"
+    )
+    assert report.localization_metrics["yaw_rmse_deg"] <= 1.5, (
+        f"Yaw RMSE exceeded 1.5 deg: {report.localization_metrics}"
+    )
     assert report.violation_count == 0, f"Referee violations: {report.violation_codes} / {report.failure_reasons}"
     assert report.final_dice_face == 6 and report.dice_changed, f"Dice failed: {report.failure_reasons}"
     assert report.scores["dice_change"] == 20

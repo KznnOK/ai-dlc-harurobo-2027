@@ -191,11 +191,38 @@ def test_all_urdf_link_inertia_tensors_are_positive_definite(stowed_assembly) ->
         "dice_wrist_link",
         "dice_clamp_left_link",
         "dice_clamp_right_link",
+        "odom_wheel_x_link",
+        "odom_wheel_y_link",
+        "imu_link",
+        "lidar_front_link",
     }
     assert set(link_mps.keys()) == expected_links
     for link_name, mp in link_mps.items():
         assert mp.mass_kg > 0.0, f"{link_name}: non-positive mass"
         assert mp.is_positive_definite(), f"{link_name}: inertia tensor is not positive definite"
+
+
+def test_localization_sensors_placement_and_lidar_height(stowed_assembly) -> None:
+    from cad import spec
+
+    sensor_parts = {p.name: p for p in stowed_assembly.parts_by_group("sensors")}
+    assert set(sensor_parts.keys()) == {"odom_wheel_x", "odom_wheel_y", "imu_sensor", "lidar_front"}
+
+    # Measuring wheels touch floor (zmin ~ 0) and stay within 480x480 mm lower tier
+    for wname in ("odom_wheel_x", "odom_wheel_y"):
+        bb = sensor_parts[wname].shape.bounding_box()
+        assert abs(float(bb.min.Z)) <= 0.1
+        assert max(abs(float(bb.min.X)), abs(float(bb.max.X))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
+        assert max(abs(float(bb.min.Y)), abs(float(bb.max.Y))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
+
+    # Single front 2D LiDAR laser plane z in [55, 80] mm with >= 180 deg FOV
+    assert 55.0 <= spec.LIDAR_LASER_PLANE_Z_MM <= 80.0
+    assert spec.LIDAR_FOV_HALF_DEG >= 90.0
+    bb = sensor_parts["lidar_front"].shape.bounding_box()
+    z_mid = 0.5 * (float(bb.min.Z) + float(bb.max.Z))
+    assert abs(z_mid - spec.LIDAR_LASER_PLANE_Z_MM) <= 0.5
+    assert max(abs(float(bb.min.X)), abs(float(bb.max.X))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
+    assert max(abs(float(bb.min.Y)), abs(float(bb.max.Y))) <= spec.LOWER_TIER_LIMIT_XY_MM / 2.0
 
 
 @pytest.mark.parametrize("side", ["left", "right"])

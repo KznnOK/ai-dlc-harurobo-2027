@@ -240,16 +240,33 @@ def _build_lower_frame() -> PartItem:
     top_x = _box_from_bounds(-half_len, half_len, -arm_half_w, arm_half_w, z_top_min, z_top_max)
     top_y = _box_from_bounds(-arm_half_w, arm_half_w, -half_len, half_len, z_top_min, z_top_max)
 
-    # 4 vertical end bulkheads at the tips of the cross arms (clear of electronics bay [-90, 90])
-    w = spec.LOWER_FRAME_WALL_THICKNESS_MM  # 16 mm
+    # 4 vertical end bulkheads at the tips of the cross arms (clear of electronics bay [-90, 90]).
+    # The +X end uses recessed left/right corner posts (x in [196, 206], |y| in [75, 105])
+    # to give the single front 2D LiDAR (x=220 mm) an unobstructed 200 deg (+-100 deg) FOV.
+    w = spec.LOWER_FRAME_WALL_THICKNESS_MM
+    win_y = spec.LOWER_FRAME_LIDAR_WINDOW_HALF_Y_MM
+    fp_max = spec.LOWER_FRAME_FRONT_POST_X_MAX_MM
     end_posts = [
-        _box_from_bounds(half_len - w, half_len, -arm_half_w, arm_half_w, z_bot_max, z_top_min),
+        # +X recessed left/right corner posts
+        _box_from_bounds(fp_max - w, fp_max, win_y, arm_half_w, z_bot_max, z_top_min),
+        _box_from_bounds(fp_max - w, fp_max, -arm_half_w, -win_y, z_bot_max, z_top_min),
+        # -X, +Y, and -Y solid end bulkheads
         _box_from_bounds(-half_len, -half_len + w, -arm_half_w, arm_half_w, z_bot_max, z_top_min),
         _box_from_bounds(-arm_half_w, arm_half_w, half_len - w, half_len, z_bot_max, z_top_min),
         _box_from_bounds(-arm_half_w, arm_half_w, -half_len, -half_len + w, z_bot_max, z_top_min),
     ]
 
     frame = _fuse_all([bot_x, bot_y, top_x, top_y, *end_posts])
+
+    # Clean bottom-plate cutouts for the two orthogonal Ø38 mm measuring wheels
+    ox_x, ox_y, _ = spec.ODOM_WHEEL_X_POS_MM
+    oy_x, oy_y, _ = spec.ODOM_WHEEL_Y_POS_MM
+    hl = spec.ODOM_POD_CUTOUT_HALF_LONG_MM
+    hw = spec.ODOM_POD_CUTOUT_HALF_WIDE_MM
+    cut_odom_x = _box_from_bounds(ox_x - hl, ox_x + hl, ox_y - hw, ox_y + hw, z_bot_min - 1.0, z_bot_max + 1.0)
+    cut_odom_y = _box_from_bounds(oy_x - hw, oy_x + hw, oy_y - hl, oy_y + hl, z_bot_min - 1.0, z_bot_max + 1.0)
+    frame = frame.cut(cut_odom_x).cut(cut_odom_y)
+
     return PartItem(
         name="lower_frame",
         group="chassis",
@@ -328,6 +345,90 @@ def _build_wheels_and_motors() -> list[PartItem]:
                 rgba=(0.55, 0.58, 0.62, 1.0),
             )
         )
+    return items
+
+
+def _build_localization_sensors() -> list[PartItem]:
+    """Build orthogonal measuring wheels, IMU, and front/rear 2D LiDARs in lower tier."""
+    items: list[PartItem] = []
+
+    # 1. X-axis measuring wheel pod (rolls along robot +X, axle along +Y)
+    ox_x, ox_y, ox_z = spec.ODOM_WHEEL_X_POS_MM
+    wheel_x = (
+        b3d.Cylinder(radius=spec.ODOM_WHEEL_RADIUS_MM, height=spec.ODOM_WHEEL_WIDTH_MM)
+        .rotate(b3d.Axis.X, 90.0)
+        .move(b3d.Location((ox_x, ox_y, ox_z)))
+    )
+    enc_x = _box_from_bounds(ox_x - 15.0, ox_x + 15.0, ox_y + 12.0, ox_y + 34.0, 30.0, 54.0)
+    items.append(
+        PartItem(
+            name="odom_wheel_x",
+            group="sensors",
+            urdf_link="odom_wheel_x_link",
+            shape=b3d.Compound(children=[wheel_x, enc_x]),
+            density_kg_m3=spec.DENSITY_POM_KG_M3,
+            target_mass_kg=spec.MASS_ODOM_WHEEL_POD_KG,
+            rgba=(0.95, 0.72, 0.12, 1.0),
+        )
+    )
+
+    # 2. Y-axis measuring wheel pod (rolls along robot +Y, axle along +X)
+    oy_x, oy_y, oy_z = spec.ODOM_WHEEL_Y_POS_MM
+    wheel_y = (
+        b3d.Cylinder(radius=spec.ODOM_WHEEL_RADIUS_MM, height=spec.ODOM_WHEEL_WIDTH_MM)
+        .rotate(b3d.Axis.Y, 90.0)
+        .move(b3d.Location((oy_x, oy_y, oy_z)))
+    )
+    enc_y = _box_from_bounds(oy_x + 12.0, oy_x + 34.0, oy_y - 15.0, oy_y + 15.0, 30.0, 54.0)
+    items.append(
+        PartItem(
+            name="odom_wheel_y",
+            group="sensors",
+            urdf_link="odom_wheel_y_link",
+            shape=b3d.Compound(children=[wheel_y, enc_y]),
+            density_kg_m3=spec.DENSITY_POM_KG_M3,
+            target_mass_kg=spec.MASS_ODOM_WHEEL_POD_KG,
+            rgba=(0.95, 0.72, 0.12, 1.0),
+        )
+    )
+
+    # 3. 6-DoF IMU module in -X arm cavity
+    ix, iy, iz = spec.IMU_POS_MM
+    isx, isy, isz = spec.IMU_SIZE_XYZ_MM
+    imu_box = _box_from_bounds(
+        ix - 0.5 * isx, ix + 0.5 * isx,
+        iy - 0.5 * isy, iy + 0.5 * isy,
+        iz - 0.5 * isz, iz + 0.5 * isz,
+    )
+    items.append(
+        PartItem(
+            name="imu_sensor",
+            group="sensors",
+            urdf_link="imu_link",
+            shape=imu_box,
+            density_kg_m3=spec.DENSITY_PETG_KG_M3,
+            target_mass_kg=spec.MASS_IMU_KG,
+            rgba=(0.18, 0.78, 0.90, 1.0),
+        )
+    )
+
+    # 4. Single 2D LiDAR (+X front) at laser plane z = 70 mm (200 deg FOV)
+    lidar_cyl = b3d.Cylinder(
+        radius=spec.LIDAR_RADIUS_MM,
+        height=spec.LIDAR_HEIGHT_MM,
+    ).move(b3d.Location(spec.LIDAR_FRONT_POS_MM))
+    items.append(
+        PartItem(
+            name="lidar_front",
+            group="sensors",
+            urdf_link="lidar_front_link",
+            shape=lidar_cyl,
+            density_kg_m3=spec.DENSITY_PETG_KG_M3,
+            target_mass_kg=spec.MASS_LIDAR_KG,
+            rgba=(0.12, 0.22, 0.36, 1.0),
+        )
+    )
+
     return items
 
 
@@ -523,6 +624,22 @@ def transform_shape_to_link_frame(
             .rotate(b3d.Axis.Z, -180.0)
             .rotate(b3d.Axis.Y, -spec.DICE_CAMERA_PITCH_DOWN_DEG)
         )
+
+    if urdf_link == "odom_wheel_x_link":
+        x, y, z = spec.ODOM_WHEEL_X_POS_MM
+        return shape.moved(b3d.Location((-x, -y, -z)))
+
+    if urdf_link == "odom_wheel_y_link":
+        x, y, z = spec.ODOM_WHEEL_Y_POS_MM
+        return shape.moved(b3d.Location((-x, -y, -z)))
+
+    if urdf_link == "imu_link":
+        x, y, z = spec.IMU_POS_MM
+        return shape.moved(b3d.Location((-x, -y, -z)))
+
+    if urdf_link == "lidar_front_link":
+        x, y, z = spec.LIDAR_FRONT_POS_MM
+        return shape.moved(b3d.Location((-x, -y, -z)))
 
     if urdf_link == "dice_lift_link":
         if pose.dice_lift_mm != 0.0:
@@ -1310,6 +1427,7 @@ def build_robot_assembly(pose: spec.RobotPoseConfig | str = "stowed") -> RobotAs
         _build_lower_frame(),
         _build_electronics_bay(),
         *_build_wheels_and_motors(),
+        *_build_localization_sensors(),
         _build_upper_frame(),
         *_build_herbicide_mechanism(pose_cfg),
         *_build_sakura_hand(
