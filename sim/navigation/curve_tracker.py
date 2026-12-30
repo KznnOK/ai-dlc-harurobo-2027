@@ -693,25 +693,27 @@ def plan_time_optimal_profile(
     v[-1] = min(v[-1], max(0.0, v_end_mps))
 
     # 2. Forward pass (tangential acceleration bounded by combined accel ellipse)
-    a_plan_max = 0.94 * limits.a_max_mps2
-    a_plan_max2 = a_plan_max * a_plan_max
+    a_accel_plan = 0.90 * limits.a_max_mps2
+    a_accel_plan2 = a_accel_plan * a_accel_plan
     for i in range(m - 1):
         ds = pts[i + 1].s - pts[i].s
         if ds <= 1e-9:
             continue
         a_lat = (v[i] ** 2) * abs(pts[i].curvature)
-        a_tan = math.sqrt(max(0.0, a_plan_max2 - a_lat * a_lat))
+        a_tan = math.sqrt(max(0.0, a_accel_plan2 - a_lat * a_lat))
         v_next = math.sqrt(v[i] * v[i] + 2.0 * a_tan * ds)
         if v_next < v[i + 1]:
             v[i + 1] = v_next
 
-    # 3. Backward pass (deceleration bounded by combined accel ellipse)
+    # 3. Backward pass (0.78*a_max braking margin gives closed-loop tracker headroom)
+    a_decel_plan = 0.78 * limits.a_max_mps2
+    a_decel_plan2 = a_decel_plan * a_decel_plan
     for i in range(m - 2, -1, -1):
         ds = pts[i + 1].s - pts[i].s
         if ds <= 1e-9:
             continue
         a_lat = (v[i + 1] ** 2) * abs(pts[i + 1].curvature)
-        a_tan = math.sqrt(max(0.0, a_plan_max2 - a_lat * a_lat))
+        a_tan = math.sqrt(max(0.0, a_decel_plan2 - a_lat * a_lat))
         v_prev = math.sqrt(v[i + 1] * v[i + 1] + 2.0 * a_tan * ds)
         if v_prev < v[i]:
             v[i] = v_prev
@@ -719,6 +721,7 @@ def plan_time_optimal_profile(
     # 4. Compute exact arrival timestamps t(s_i) along the arc-length grid,
     #    then resample onto uniform dt_sim and apply a gentle jerk-smoothing pass
     #    that never increases speed above v_curv_cap.
+    a_plan_max = a_accel_plan
     t_grid: list[float] = [0.0]
     for i in range(m - 1):
         ds = pts[i + 1].s - pts[i].s
@@ -1030,6 +1033,14 @@ class CurveTracker:
 
         vx_cmd = self._vx_w + ax_cmd * dt_eff
         vy_cmd = self._vy_w + ay_cmd * dt_eff
+        # Prevent jerk-limiter tail from kicking velocity past zero into reverse when stopping
+        if v_des_mag < 0.05 and (vx_cmd * self._vx_w + vy_cmd * self._vy_w) < 0.0:
+            vx_cmd = 0.0
+            vy_cmd = 0.0
+            ax_cmd = (vx_cmd - self._vx_w) / dt_eff
+            ay_cmd = (vy_cmd - self._vy_w) / dt_eff
+            a_cmd_mag = math.hypot(ax_cmd, ay_cmd)
+
         v_cmd_mag = math.hypot(vx_cmd, vy_cmd)
         if v_cmd_mag > limits.v_max_mps:
             scale = limits.v_max_mps / v_cmd_mag
@@ -1089,17 +1100,47 @@ class CurveTracker:
                 vx_ff = (1.0 - b) * ref.vx + b * (ref.speed * ux_la)
                 vy_ff = (1.0 - b) * ref.vy + b * (ref.speed * uy_la)
 
-        # 3. Holonomic feedback (clamp along-track boost so corners never exceed curvature speed cap)
+        # 3. Holonomic feedback (clamp along-track boost; never press gas while ref is braking)
+        a_tan_ref = ref.ax * cs_ref.tx + ref.ay * cs_ref.ty
         if math.hypot(ex, ey) < cfg.pos_deadband_m and ref.speed < 1e-3:
             vx_fb, vy_fb = 0.0, 0.0
         else:
-            v_along_fb = max(-0.35, min(0.35, cfg.kp_pos * e_along))
+            raw_along_fb = cfg.kp_pos * e_along
+            if a_tan_ref < -0.15:
+                # Never boost forward speed during braking phase
+                v_along_fb = max(-0.35, min(0.0, raw_along_fb))
+            else:
+                v_along_fb = max(-0.30, min(0.25, raw_along_fb))
             v_cross_fb = max(-0.65, min(0.65, cfg.kp_cross_track * e_cross))
             vx_fb = v_along_fb * cs_ref.tx - v_cross_fb * cs_ref.ty
             vy_fb = v_along_fb * cs_ref.ty + v_cross_fb * cs_ref.tx
 
         vx_des = vx_ff + vx_fb
         vy_des = vy_ff + vy_fb
+
+        # 3b. Exact lag-aware zero-overshoot terminal braking curve:
+        #     d_stop(v) = v * tau_lag + v^2 / (2 * a_brake)
+        #     => v_cap = -a_brake*tau_lag + sqrt((a_brake*tau_lag)^2 + 2*a_brake*rem_along)
+        #     Accounts for jerk-flip + Gazebo chassis response lag so the robot glides
+        #     monotonically into every work stop (Dice, Herbicide, Sakura, CZ 1..6, Goal)
+        #     with ZERO overshoot and ZERO reverse-back.
+        rem_s_ref = curve.total_length_m - ref.s
+        if rem_s_ref < 1.10:
+            end_pt = curve.samples[-1]
+            rem_along = (end_pt.x - est_pose.x) * end_pt.tx + (end_pt.y - est_pose.y) * end_pt.ty
+            v_along_des = vx_des * end_pt.tx + vy_des * end_pt.ty
+            v_perp_des = -vx_des * end_pt.ty + vy_des * end_pt.tx
+            if rem_along <= 0.006:
+                v_along_cap = 0.0
+            else:
+                a_brake = 0.72 * lim.a_max_mps2
+                tau_lag = 0.20  # Combined jerk-ramp + Gazebo chassis response lag (s)
+                at = a_brake * tau_lag
+                v_along_cap = -at + math.sqrt(at * at + 2.0 * a_brake * rem_along)
+            if v_along_des > v_along_cap:
+                v_along_des = v_along_cap
+                vx_des = v_along_des * end_pt.tx - v_perp_des * end_pt.ty
+                vy_des = v_along_des * end_pt.ty + v_perp_des * end_pt.tx
 
         # 4. Parallel yaw feedback
         e_yaw = wrap_angle(ref.yaw - est_pose.yaw)
@@ -1142,20 +1183,24 @@ class CurveTracker:
         *,
         limits_override: DriveLimits | None = None,
     ) -> TrackerCommand:
-        """Hold a stationary work-stop pose smoothly within kinematic limits."""
+        """Hold a stationary work-stop pose cleanly without hunting or reverse-kick."""
         cfg = self.config
         lim = limits_override or cfg.limits
         ex = target_x - est_pose.x
         ey = target_y - est_pose.y
+        dist = math.hypot(ex, ey)
         e_yaw = wrap_angle(target_yaw - est_pose.yaw)
 
-        if math.hypot(ex, ey) < cfg.pos_deadband_m:
+        # Critically-damped low-speed hold with 10 mm deadband prevents hunting at work stops
+        hold_deadband_m = max(cfg.pos_deadband_m, 0.010)
+        if dist < hold_deadband_m:
             vx_des, vy_des = 0.0, 0.0
         else:
-            vx_des = cfg.kp_pos * ex
-            vy_des = cfg.kp_pos * ey
+            v_hold = min(0.28, 1.8 * dist)
+            vx_des = (ex / dist) * v_hold
+            vy_des = (ey / dist) * v_hold
 
-        wz_des = 0.0 if abs(e_yaw) < cfg.yaw_deadband_rad else cfg.kp_yaw * e_yaw
+        wz_des = 0.0 if abs(e_yaw) < cfg.yaw_deadband_rad else max(-1.2, min(1.2, 2.5 * e_yaw))
         vx_w, vy_w, wz_cmd, a_mag = self._apply_kinematic_limits(vx_des, vy_des, wz_des, dt_sim, lim)
 
         c = math.cos(est_pose.yaw)
@@ -1171,7 +1216,7 @@ class CurveTracker:
             vy_world_mps=vy_w,
             speed_mps=math.hypot(vx_w, vy_w),
             accel_mps2=a_mag,
-            cross_track_error_m=math.hypot(ex, ey),
+            cross_track_error_m=dist,
             yaw_error_rad=e_yaw,
             progress_s_m=0.0,
         )

@@ -246,6 +246,30 @@ def test_closed_loop_sensor_iekf_curve_tracking_and_report(tmp_path: Path) -> No
     assert loc_metrics.pos_rmse_mm <= 15.0
     assert loc_metrics.yaw_rmse_deg <= 1.5
 
+    # Regression check: Common Zone 1..6 placement hops must glide monotonically
+    # into each slot with <= 20 mm overshoot and no reverse-back oscillation.
+    leg_by_name = {lg.spec.name: lg for lg in plan.legs}
+    for lname, lg in leg_by_name.items():
+        if not lname.startswith("leg4_cz") or "north_goal" in lname:
+            continue
+        end_pt = lg.curve.samples[-1]
+        leg_samples = [s for s in samples if s.leg_name == lname]
+        assert leg_samples
+        max_overshoot_m = max(
+            (s.gt_x - end_pt.x) * end_pt.tx + (s.gt_y - end_pt.y) * end_pt.ty
+            for s in leg_samples
+        )
+        min_cmd_along = min(
+            s.cmd_vx_w * end_pt.tx + s.cmd_vy_w * end_pt.ty
+            for s in leg_samples
+        )
+        assert max_overshoot_m <= 0.020, (
+            f"{lname} overshot target by {max_overshoot_m * 1000:.1f} mm (> 20 mm)"
+        )
+        assert min_cmd_along >= -0.08, (
+            f"{lname} reversed back at {min_cmd_along:.3f} m/s (< -0.08 m/s)"
+        )
+
     # Verify JSON and Markdown report outputs
     json_path, md_path = write_v2_curve_reports(report, tmp_path)
     assert json_path.is_file() and md_path.is_file()
